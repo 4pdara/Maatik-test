@@ -83,13 +83,17 @@ def main() -> None:
     force = os.environ.get("FORCE_COPY") == "true"
     work = Path(tempfile.mkdtemp())
 
+    # Once only: after the first copy the test site keeps its own models and never reads
+    # production again, so a later deploy does not overwrite a model trained in the test site.
+    done = test("get", "models/copied_from_production.json", "-")
+    if not force and done.returncode == 0 and done.stdout.strip():
+        print("The models were already copied once. Nothing to do; production is not read.")
+        return
+
     test_reg: dict = {}
     got = test("get", "models/registry.json", "-")
     if got.returncode == 0 and got.stdout.strip():
         test_reg = json.loads(got.stdout)
-    if not force and all(test_reg.get(l, {}).get("copied_from") == MARK for l in ("general", "segmentation")):
-        print("Both models are already in the test site. Nothing to do.")
-        return
 
     prod_reg = json.loads(must(prod("get", "models/registry.json", "-"), "Reading production registry"))
     general_v = prod_reg.get("general", {}).get("active")
@@ -119,6 +123,10 @@ def main() -> None:
     reg_file = work / "registry.json"
     reg_file.write_text(json.dumps(test_reg, ensure_ascii=False, indent=1), encoding="utf-8")
     must(test("put", str(reg_file), "models/registry.json", "--force"), "Writing test registry")
+    marker = work / "copied_from_production.json"
+    marker.write_text(json.dumps({"general": general_v, "segmentation": LINE_FINDER_VERSION,
+                                  "from": MARK}, indent=1), encoding="utf-8")
+    must(test("put", str(marker), "models/copied_from_production.json", "--force"), "Writing marker")
     print("Done: general", general_v, "and line finder", LINE_FINDER_VERSION, "are active in the test site.")
 
 
