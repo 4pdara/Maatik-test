@@ -1,0 +1,33 @@
+/* Design tokens, from docs/DESIGN.md ("דף וקולמוס"). Components use only these. */
+:root {
+  --paper: #f4efe6;
+  --surface: #fbf8f2;
+  --scan-bg: #efe7d6;
+  --ink: #221d16;
+  --ink-muted: #6b6257;
+  --line: #ddd3c2;
+  --line-strong: #b8ad98;
+  --accent: #1e3557;
+  --accent-ink: #ffffff;
+  --accent-tint: #dfe6f0;
+  /* approved lines are green (the owner, 13.12.2026) */
+  --approved: #2e7d4f;
+  --approved-bg: #e8f2ea;
+  --doubt-bg: #f7e7bf;
+  --doubt-line: #8a5a00;
+  --danger: #9b2c1f;
+  --status-running: #d99a00;
+  --status-done: #2e8a4f;
+
+  --font-ui: "IBM Plex Sans Hebrew", "Arial Hebrew", Arial, sans-serif;
+  --font-text: "Frank Ruhl Libre", "David", "Times New Roman", serif;
+
+  --radius: 2px;
+  --pop-shadow: 0 4px 16px rgba(34, 29, 22, 0.12);
+  --gutter: 40px;
+  color-scheme: light;
+}
+
+@media (max-width: 639px) {
+  :root { --gutter: 16px; }
+}

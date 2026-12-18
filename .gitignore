@@ -1,0 +1,17 @@
+# Scans, manuscripts and transcriptions never enter git (CLAUDE.md rule 1).
+data/
+
+# Secrets
+.env
+.env.*
+
+# Model files
+*.mlmodel
+*.safetensors
+*.gguf
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/

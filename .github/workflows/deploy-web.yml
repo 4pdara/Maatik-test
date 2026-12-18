@@ -1,0 +1,117 @@
+name: deploy-web
+
+# Maatik-test: deploys the website (web/) as the app maatik-test-web, ONLY into the separate
+# Modal environment "maatik-test", with its own password login. Runs after every successful
+# engine deploy (the site reads the engine's address from the Modal secret
+# maatik-test-engine-url, which that deploy writes), on a push to web/, and by hand.
+#
+# Repository secrets: MODAL_TOKEN_ID, MODAL_TOKEN_SECRET (this repository's own token) and
+# MAATIK_WEB_PASSWORD (a password for the test site, different from the main site's). Until
+# MAATIK_WEB_PASSWORD is set, the site is deployed locked with a random password.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "!web/README.md"
+      - ".github/workflows/deploy-web.yml"
+  workflow_run:
+    workflows: [deploy-engine]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  statuses: write
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  tests:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    uses: ./.github/workflows/web-tests.yml
+  deploy:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      MAATIK_WEB_PASSWORD: ${{ secrets.MAATIK_WEB_PASSWORD }}
+    steps:
+      - name: Check the Modal token and the login password
+        id: pw
+        run: |
+          if [ -z "$MODAL_TOKEN_ID" ] || [ -z "$MODAL_TOKEN_SECRET" ]; then
+            echo "::warning::MODAL_TOKEN_ID / MODAL_TOKEN_SECRET are not set in this repository: nothing deployed."
+            echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ -z "$MAATIK_WEB_PASSWORD" ]; then
+            echo "::warning::MAATIK_WEB_PASSWORD is missing: the site is deployed locked, with a random password nobody knows."
+          elif [ "${#MAATIK_WEB_PASSWORD}" -lt 10 ]; then
+            echo "::error::MAATIK_WEB_PASSWORD must be at least 10 characters."
+            exit 1
+          fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+      - name: Guard - only the maatik-test environment
+        if: steps.pw.outputs.ok == 'true'
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - uses: actions/checkout@v7
+        if: steps.pw.outputs.ok == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.pw.outputs.ok == 'true'
+        with:
+          node-version: "22"
+      - name: Check every engine path the site calls is let through
+        if: steps.pw.outputs.ok == 'true'
+        working-directory: web
+        run: node --experimental-strip-types --no-warnings scripts/check-engine-routes.mts
+      - uses: actions/setup-python@v7
+        if: steps.pw.outputs.ok == 'true'
+        with:
+          python-version: "3.12"
+      - name: Install Modal client
+        if: steps.pw.outputs.ok == 'true'
+        run: pip install modal==1.6.4
+      - name: Check the engine is deployed
+        id: engine
+        if: steps.pw.outputs.ok == 'true'
+        run: |
+          if modal secret list --json | python -c "import json,sys; sys.exit(0 if any({k.lower(): v for k, v in s.items()}.get('name')=='maatik-test-engine-url' for s in json.load(sys.stdin)) else 1)"; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The test engine is not deployed yet (no maatik-test-engine-url). The site deploys right after the engine does."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Write the password to the Modal secret
+        if: steps.engine.outputs.ready == 'true'
+        run: |
+          python -c "import json, os, secrets; pw = os.environ.get('MAATIK_WEB_PASSWORD') or secrets.token_urlsafe(32); json.dump({'MAATIK_WEB_PASSWORD': pw}, open(os.environ['RUNNER_TEMP'] + '/web.json', 'w'))"
+          modal secret create maatik-test-web --from-json "$RUNNER_TEMP/web.json" --force > /dev/null
+          rm -f "$RUNNER_TEMP/web.json"
+          echo "secret maatik-test-web updated"
+      - name: Deploy
+        if: steps.engine.outputs.ready == 'true'
+        working-directory: web
+        run: |
+          modal deploy modal_web.py 2>&1 | tee "$RUNNER_TEMP/deploy.log"
+          test "${PIPESTATUS[0]}" -eq 0
+      - name: Publish the site URL as commit status
+        if: steps.engine.outputs.ready == 'true' && success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          URL=$(grep -o 'https://[a-z0-9-]*--maatik-test-web[a-z0-9.-]*\.modal\.run' "$RUNNER_TEMP/deploy.log" | head -1)
+          test -n "$URL"
+          SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+          curl -sS -f -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/statuses/$SHA" \
+            -d "{\"state\":\"success\",\"context\":\"web-url\",\"target_url\":\"$URL\",\"description\":\"maatik-test website deployed\"}" > /dev/null
+          echo "Site: $URL"

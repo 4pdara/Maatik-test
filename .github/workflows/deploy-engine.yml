@@ -1,0 +1,115 @@
+name: deploy-engine
+
+# Maatik-test: deploys engine/modal_app.py as the app maatik-test-engine, ONLY into the separate
+# Modal environment "maatik-test". The main site (another repository, the default environment)
+# is never touched: every step runs with MODAL_ENVIRONMENT=maatik-test, a guard step stops the
+# job otherwise, and modal_app.py itself refuses any other environment.
+#
+# Repository secrets: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET (a token made for this repository,
+# not the main site's), optional ANTHROPIC_API_KEY (the Claude features) and GEMINI_API_KEY.
+# Without the Modal token the job only says so and deploys nothing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "engine/**"
+      - ".github/workflows/deploy-engine.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  statuses: write
+
+concurrency:
+  group: deploy-engine
+  cancel-in-progress: false
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  tests:
+    uses: ./.github/workflows/engine-tests.yml
+
+  deploy:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - name: Check the Modal token
+        id: token
+        run: |
+          if [ -z "$MODAL_TOKEN_ID" ] || [ -z "$MODAL_TOKEN_SECRET" ]; then
+            echo "::warning::MODAL_TOKEN_ID / MODAL_TOKEN_SECRET are not set in this repository: nothing deployed."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Guard - only the maatik-test environment
+        if: steps.token.outputs.ok == 'true'
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - uses: actions/checkout@v7
+        if: steps.token.outputs.ok == 'true'
+      - uses: actions/setup-python@v7
+        if: steps.token.outputs.ok == 'true'
+        with:
+          python-version: "3.12"
+      - name: Install Modal client
+        if: steps.token.outputs.ok == 'true'
+        run: pip install modal==1.6.4
+      - name: Create the maatik-test environment if missing
+        if: steps.token.outputs.ok == 'true'
+        run: |
+          if modal environment list --json | python -c "import json,sys; sys.exit(0 if any({k.lower(): v for k, v in e.items()}.get('name')=='maatik-test' for e in json.load(sys.stdin)) else 1)"; then
+            echo "environment maatik-test exists"
+          else
+            modal environment create maatik-test
+          fi
+      - name: Write API token to Modal secret
+        if: steps.token.outputs.ok == 'true'
+        working-directory: engine
+        run: |
+          TOKEN=$(python -c "import os; from maatik_engine.auth import derive_api_token as d; print(d(os.environ['MODAL_TOKEN_SECRET']))")
+          echo "::add-mask::$TOKEN"
+          TOKEN="$TOKEN" python -c "import json, os; json.dump({'MAATIK_API_TOKEN': os.environ['TOKEN']}, open(os.environ['RUNNER_TEMP'] + '/api.json', 'w'))"
+          modal secret create maatik-test-engine-api --from-json "$RUNNER_TEMP/api.json" --force > /dev/null
+          rm -f "$RUNNER_TEMP/api.json"
+          echo "secret maatik-test-engine-api updated"
+      - name: Write the AI keys to Modal secrets (empty if not set)
+        if: steps.token.outputs.ok == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python -c "import json, os; json.dump({'ANTHROPIC_API_KEY': os.environ.get('ANTHROPIC_API_KEY', '')}, open(os.environ['RUNNER_TEMP'] + '/anthropic.json', 'w'))"
+          modal secret create maatik-test-anthropic --from-json "$RUNNER_TEMP/anthropic.json" --force > /dev/null
+          rm -f "$RUNNER_TEMP/anthropic.json"
+          python -c "import json, os; json.dump({'GEMINI_API_KEY': os.environ.get('GEMINI_API_KEY', '')}, open(os.environ['RUNNER_TEMP'] + '/gemini.json', 'w'))"
+          modal secret create maatik-test-gemini --from-json "$RUNNER_TEMP/gemini.json" --force > /dev/null
+          rm -f "$RUNNER_TEMP/gemini.json"
+          echo "secrets maatik-test-anthropic and maatik-test-gemini updated"
+      - name: Deploy
+        if: steps.token.outputs.ok == 'true'
+        working-directory: engine
+        run: |
+          modal deploy modal_app.py 2>&1 | tee "$RUNNER_TEMP/deploy.log"
+          test "${PIPESTATUS[0]}" -eq 0
+      - name: Save the engine URL for the site, and publish it as commit status
+        if: steps.token.outputs.ok == 'true' && success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          URL=$(grep -o 'https://[a-z0-9-]*--maatik-test-engine-api[a-z0-9.-]*\.modal\.run' "$RUNNER_TEMP/deploy.log" | head -1)
+          test -n "$URL"
+          URL="$URL" python -c "import json, os; json.dump({'MAATIK_ENGINE_URL': os.environ['URL']}, open(os.environ['RUNNER_TEMP'] + '/url.json', 'w'))"
+          modal secret create maatik-test-engine-url --from-json "$RUNNER_TEMP/url.json" --force > /dev/null
+          rm -f "$RUNNER_TEMP/url.json"
+          curl -sS -f -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/statuses/${{ github.sha }}" \
+            -d "{\"state\":\"success\",\"context\":\"engine-api-url\",\"target_url\":\"$URL\",\"description\":\"maatik-test engine API deployed\"}" > /dev/null
+          echo "API: $URL"

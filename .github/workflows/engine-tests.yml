@@ -1,0 +1,29 @@
+name: engine-tests
+
+# The engine's unit tests. No Modal, no manuscripts, no money. Called by deploy-engine before
+# it deploys. (The main repo also runs check_approved.py against its own data here; the test
+# site starts empty, so that check is not copied.)
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: ${{ github.workspace }}/engine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install modal==1.6.4 pytest==9.0.1 pillow==11.3.0 numpy==2.3.5 rapidfuzz==3.14.6 python-docx==1.2.0 fastapi==0.165.0 httpx==0.29.0 opencv-python-headless==4.14.0.94
+      - name: Engine unit tests
+        working-directory: engine
+        run: python -m pytest -q -p no:cacheprovider

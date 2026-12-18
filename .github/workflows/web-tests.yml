@@ -1,0 +1,43 @@
+name: web-tests
+
+# The editor's tests (web/scripts/e2e: saving, undo, approving a line, at 1440 and 390) against a
+# mock engine on the runner. No Modal, no real manuscript, no money. Called by deploy-web before
+# it deploys, so a site that breaks these does not go up.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: web
+    env:
+      MAATIK_ENGINE_URL: http://127.0.0.1:8765
+      MAATIK_API_TOKEN: mock
+      MAATIK_WEB_PASSWORD: ci-session-secret-123456
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pillow==12.0.0 rapidfuzz==3.14.6
+      - run: npm ci
+      - run: npx next build
+      - run: |
+          MOCK_SUSPECT=off python scripts/e2e/mock_engine.py > mock.log 2>&1 &
+          npx next start -p 3100 > next.log 2>&1 &
+          for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:3100/login && break; sleep 1; done
+      - run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
+      - run: node scripts/e2e/editor.test.mjs
+      - if: failure()
+        run: tail -50 mock.log next.log
