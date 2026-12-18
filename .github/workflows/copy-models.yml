@@ -1,0 +1,50 @@
+name: copy-models
+
+# Copies the active general model and line finder v5 from production (read only) into the
+# test site's volume. Runs once after the first successful engine deploy, or by hand.
+on:
+  workflow_run:
+    workflows: [deploy-engine]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Copy again even if already copied"
+        type: boolean
+        default: false
+
+concurrency: copy-models
+
+jobs:
+  copy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the Modal token
+        id: token
+        env:
+          TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          if [ -z "$TOKEN_ID" ] || [ -z "$TOKEN_SECRET" ]; then
+            echo "::warning::MODAL_TOKEN_ID / MODAL_TOKEN_SECRET are not set; skipping."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v7
+        if: steps.token.outputs.ok == 'true'
+        with:
+          python-version: "3.12"
+      - name: Install Modal
+        if: steps.token.outputs.ok == 'true'
+        run: pip install modal==1.6.4
+      - name: Copy the models
+        if: steps.token.outputs.ok == 'true'
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          FORCE_COPY: ${{ inputs.force && 'true' || 'false' }}
+        run: python .github/scripts/copy_models.py

@@ -12,7 +12,8 @@
    - `MAATIK_WEB_PASSWORD` (לפחות 10 תווים, שונה מהייצור)
    - `GEMINI_API_KEY`
    - `ANTHROPIC_API_KEY` (רשות, רק אם רוצים את תכונות Claude באתר הבדיקה)
-2. Actions → deploy-engine → Run workflow. אחרי שהוא מצליח, deploy-web רץ לבד.
+2. Actions → deploy-engine → Run workflow. אחרי שהוא מצליח, deploy-web ו-copy-models רצים לבד.
+   copy-models מעתיק מהייצור, בקריאה בלבד, את המודל הכללי הפעיל ואת מאתר השורות v5 (אישור בעל השירות, 18.12.2026). בלי כתבי יד, עמודים, תעתוקים או משתמשים.
 3. הכתובת של האתר מופיעה כ-status בשם web-url על הקומיט.
 
 כל הזכויות שמורות.
