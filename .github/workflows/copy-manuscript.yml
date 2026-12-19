@@ -5,6 +5,10 @@ name: copy-manuscript
 on:
   workflow_dispatch:
     inputs:
+      slug:
+        description: "Which manuscript, when more than one matches"
+        type: string
+        default: ""
       force:
         description: "Copy again even if already copied"
         type: boolean
@@ -27,5 +31,6 @@ jobs:
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          SLUG: ${{ inputs.slug }}
           FORCE_COPY: ${{ inputs.force && 'true' || 'false' }}
         run: python .github/scripts/copy_manuscript.py

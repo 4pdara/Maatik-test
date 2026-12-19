@@ -56,8 +56,22 @@ def main() -> None:
         got = prod("get", f"manuscripts/{slug}/manuscript.json", "-")
         if got.returncode == 0 and PATTERNS_NAME.search(str(read_json(got.stdout).get("name", ""))):
             matches.append(slug)
+    wanted = os.environ.get("SLUG", "").strip()
+    if wanted:
+        if wanted not in matches:
+            sys.exit(f"{wanted} is not one of the Birdugo matches: {matches}")
+        matches = [wanted]
     if len(matches) != 1:
-        sys.exit(f"Expected exactly one Birdugo manuscript, found {len(matches)}: {matches}")
+        for slug in matches:
+            got = prod("get", f"manuscripts/{slug}/manuscript.json", "-")
+            info = read_json(got.stdout) if got.returncode == 0 else {}
+            split = info.get("split") or {}
+            n_pages = len([n for n, _ in entries(prod("ls", f"manuscripts/{slug}/pages", "--json").stdout)
+                           if n.endswith(".json") and n[:4].isdigit()])
+            print(f"  {slug}: pages={n_pages} active_model={info.get('active_model')} "
+                  f"test_pages={len(split.get('test', split.get('test_pages', [])) or [])} "
+                  f"permission={info.get('training_permission')}")
+        sys.exit(f"Found {len(matches)} Birdugo manuscripts; run again with the slug to copy")
     slug = matches[0]
     print("Matched:", slug)
 
