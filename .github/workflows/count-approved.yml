@@ -1,0 +1,25 @@
+name: count-approved
+
+# Numbers only: approved lines and pages of one manuscript in production (read only) and here.
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        type: string
+        required: true
+
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4
+      - env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          SLUG: ${{ inputs.slug }}
+        run: python .github/scripts/count_approved.py
