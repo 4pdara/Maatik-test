@@ -90,7 +90,8 @@ image = (
         index_url="https://download.pytorch.org/whl/cpu",
     )
     .uv_pip_install("kraken==7.2", "fastapi==0.165.0", "huggingface_hub==0.36.2", "opencv-python-headless==4.14.0.94",
-                    "python-docx==1.2.0", "rapidfuzz==3.14.6", "transformers==4.57.1")
+                    "python-docx==1.2.0", "rapidfuzz==3.14.6", "transformers==4.57.1",
+                    "anthropic==2.19.0")  # anthropic: proofread_compare (test site)
     .run_commands(*BASE_MODEL_DOWNLOADS)
     # BEREL, the rabbinic-Hebrew language model behind the doubt marks (maatik_engine/doubt.py).
     .run_commands(
@@ -1228,7 +1229,7 @@ def compare_base_models(slug: str, models: str = "ppocrv6-small,ppocrv6-medium",
 
 # Test site only: Gemini against Claude as proofreaders of our reading (the owner, 18-19.12.2026).
 GEMINI_SECRET_NAME = "maatik-test-gemini"  # GEMINI_API_KEY, written by deploy-engine.yml
-proofread_image = image.uv_pip_install("anthropic==2.19.0", "pillow==12.0.0")
+proofread_image = image  # anthropic is in the main image (added for the test site)
 
 
 @app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=2 * 3600,
