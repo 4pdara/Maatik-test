@@ -67,7 +67,7 @@ def main() -> None:
             info = read_json(got.stdout) if got.returncode == 0 else {}
             split = info.get("split") or {}
             n_pages = len([n for n, _ in entries(prod("ls", f"manuscripts/{slug}/pages", "--json").stdout)
-                           if n.endswith(".json") and n[:4].isdigit()])
+                           if n[:4].isdigit() and n.count(".") == 1 and n.endswith(".json")])
             print(f"  {slug}: pages={n_pages} active_model={info.get('active_model')} "
                   f"test_pages={len(split.get('test', split.get('test_pages', [])) or [])} "
                   f"permission={info.get('training_permission')}")
@@ -86,7 +86,9 @@ def main() -> None:
         m.pop(k, None)
     m["copied_from"] = "maatik-data (read-only copy, 19.12.2026)"
 
-    pages = work / "pages"
+    # The destination must exist as a folder, or modal writes every file to the same path
+    pages = work / "download"
+    pages.mkdir()
     must(prod("get", f"manuscripts/{slug}/pages", str(pages)), "Copying pages")
     # `modal volume get` may put the folder itself, or its path, under the destination
     dirs = [d for d in [pages, *pages.rglob("*")] if d.is_dir()]
@@ -94,8 +96,8 @@ def main() -> None:
     files = [p for p in pages.rglob("*") if p.is_file()]
     if not files:
         sys.exit("No page files came down")
-    n_json = sum(1 for p in files if p.suffix == ".json")
-    print(f"Downloaded {len(files)} files ({n_json} JSON) from pages/")
+    n_scans = sum(1 for p in files if p.suffix.lower() in (".jpg", ".jpeg", ".png") and p.name[:4].isdigit() and p.name.count(".") == 1)
+    print(f"Downloaded {len(files)} files, {n_scans} page scans, from pages/")
 
     must(test("put", str(pages), f"manuscripts/{slug}/pages", "--force"), "Writing pages")
     mfile = work / "manuscript.json"
