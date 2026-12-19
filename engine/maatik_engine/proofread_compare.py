@@ -37,7 +37,7 @@ from .metrics import edit_distance, normalize, score
 _LOCK = threading.Lock()
 
 GEMINI = {"url": "https://generativelanguage.googleapis.com/v1beta/interactions", "api_revision": "2026-05-20",
-          "model": "gemini-3.8-flash", "thinking_level": "high", "resolution": "high",
+          "model": "gemini-3.8-flash", "thinking_level": os.environ.get("GEMINI_THINKING", "medium"), "resolution": "high",
           # ai.google.dev pricing, paid tier, read 19.12.2026 (rates until 31.12.2026; from
           # 1.1.2027 they double to 1.50 / 7.50). Output includes thinking tokens.
           "usd_per_mtok_in": 0.75, "usd_per_mtok_out": 3.75}
@@ -95,9 +95,9 @@ def ask_gemini(img_path: Path, band: list[dict]) -> tuple[list[dict], dict, str 
         "x-goog-api-key": os.environ["GEMINI_API_KEY"], "Content-Type": "application/json",
         "Api-Revision": GEMINI["api_revision"]})
     err = None
-    for attempt in range(4):
+    for attempt in range(2):
         try:
-            with urllib.request.urlopen(req, timeout=600) as r:  # thinking "high" can take minutes
+            with urllib.request.urlopen(req, timeout=240) as r:
                 reply = json.loads(r.read())
             tin, tout = _gemini_tokens(reply)
             use = {"input_tokens": tin, "output_tokens": tout,
@@ -214,6 +214,7 @@ def test_pages(ms_dir: Path) -> list[tuple[int, dict, Path]]:
 def run(ms_dir: Path, readers: dict[str, Path], proofreaders: list[str], out_dir: Path, *,
         threads: int = 4, workers: int = 8, max_usd: float = 5.0) -> dict:
     t0 = time.monotonic()
+    GEMINI["thinking_level"] = os.environ.get("GEMINI_THINKING", GEMINI["thinking_level"])
     out_dir.mkdir(parents=True, exist_ok=True)
     pages = test_pages(ms_dir)
     ask = {}

@@ -1235,7 +1235,7 @@ proofread_image = image  # anthropic is in the main image (added for the test si
 @app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=2 * 3600,
               secrets=[modal.Secret.from_name(ASSISTANT_SECRET_NAME), modal.Secret.from_name(GEMINI_SECRET_NAME)])
 def proofread_compare(slug: str, readers: str = "base,general", proofreaders: str = "gemini,claude",
-                      max_usd: float = 5.0) -> dict:
+                      max_usd: float = 5.0, gemini_thinking: str = "medium") -> dict:
     """Read the approved lines of the test pages with each model and have each AI proofread
     each reading (maatik_engine/proofread_compare.py). The manuscript is not changed. The AI
     calls stop once max_usd is spent."""
@@ -1246,6 +1246,9 @@ def proofread_compare(slug: str, readers: str = "base,general", proofreaders: st
 
     names = [r.strip() for r in readers.split(",") if r.strip()]
     who = [p.strip() for p in proofreaders.split(",") if p.strip()]
+    if gemini_thinking not in ("low", "medium", "high"):
+        raise ValueError("bad gemini_thinking")
+    os.environ["GEMINI_THINKING"] = gemini_thinking
     if not names or set(names) - {"base", "general"} or not who or set(who) - {"gemini", "claude"} or not 0 < max_usd <= 20:
         raise ValueError("bad parameters")
     for p in who:
@@ -1285,9 +1288,9 @@ def proofread_compare(slug: str, readers: str = "base,general", proofreaders: st
 
 @app.local_entrypoint()
 def run_proofread_compare(slug: str, readers: str = "base,general", proofreaders: str = "gemini,claude",
-                          max_usd: float = 3.0):
+                          max_usd: float = 3.0, gemini_thinking: str = "medium"):
     """For the proofread-compare workflow: run the comparison and print its report."""
-    record = proofread_compare.remote(slug, readers, proofreaders, max_usd)
+    record = proofread_compare.remote(slug, readers, proofreaders, max_usd, gemini_thinking)
     print(json.dumps(record, ensure_ascii=False, indent=1))
 
 

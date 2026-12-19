@@ -18,6 +18,10 @@ on:
         description: "Proofreaders: gemini, claude"
         type: string
         default: "gemini,claude"
+      gemini_thinking:
+        description: "Gemini thinking level: low, medium, high"
+        type: string
+        default: "medium"
       max_usd:
         description: "Stop the AI calls after this many dollars"
         type: string
@@ -48,7 +52,8 @@ jobs:
           READERS: ${{ inputs.readers }}
           PROOFREADERS: ${{ inputs.proofreaders }}
           MAX_USD: ${{ inputs.max_usd }}
+          GEMINI_THINKING: ${{ inputs.gemini_thinking }}
         run: |
+          set -o pipefail
           modal run modal_app.py::run_proofread_compare --slug "$SLUG" --readers "$READERS" \
-            --proofreaders "$PROOFREADERS" --max-usd "$MAX_USD" > result.txt
-          tail -c 20000 result.txt
+            --proofreaders "$PROOFREADERS" --max-usd "$MAX_USD" --gemini-thinking "$GEMINI_THINKING" 2>&1 | tee result.txt
