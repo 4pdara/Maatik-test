@@ -18,6 +18,7 @@ report is saved under experiments/proofread-compare/ in the test site's volume.
 from __future__ import annotations
 
 import base64
+import threading
 import json
 import os
 import time
@@ -32,6 +33,8 @@ from . import pagejson as pj
 from . import review
 from .calibrate import _write_alto, load_json, read_lines
 from .metrics import edit_distance, normalize, score
+
+_LOCK = threading.Lock()
 
 GEMINI = {"url": "https://generativelanguage.googleapis.com/v1beta/interactions", "api_revision": "2026-05-20",
           "model": "gemini-3.8-flash", "thinking_level": "high", "resolution": "high",
@@ -142,6 +145,54 @@ def apply_fixes(hyp: str, ref: str, fixes: list[dict]) -> tuple[str, list[dict]]
     return cur, judged
 
 
+def _proofread(pname, fn, rname, pages, hyp, ref, out_dir, workers, spent, max_usd) -> dict:
+    fixes_by_line: dict[str, list] = {}
+    use = {"input_tokens": 0, "output_tokens": 0, "usd": 0.0}
+    errors, stopped = [], False
+    jobs = []
+    for n, tp, img in pages:
+        lines = deepcopy(tp["lines"])
+        for l in lines:
+            l["text"] = hyp.get(l["id"], "")
+        jobs += [(img, b) for b in review.bands(lines)]
+    # in batches, so the spending cap can stop the run between them
+    for i in range(0, len(jobs), workers):
+        with _LOCK:
+            if spent["usd"] >= max_usd:
+                stopped = True
+                break
+        with ThreadPoolExecutor(workers) as ex:
+            answers = list(ex.map(lambda j: fn(*j), jobs[i:i + workers]))
+        for fixes, u, e in answers:
+            for f in fixes:
+                fixes_by_line.setdefault(f["line_id"], []).append(f)
+            for k in ("input_tokens", "output_tokens"):
+                use[k] += u.get(k, 0)
+            use["usd"] = round(use["usd"] + u.get("usd", 0.0), 5)
+            with _LOCK:
+                spent["usd"] += u.get("usd", 0.0)
+            if e:
+                errors.append(e)
+        print(f"[{rname}/{pname}] {min(i + workers, len(jobs))}/{len(jobs)} bands, ${use['usd']:.3f}", flush=True)
+    corrected, judged = {}, []
+    for lid in ref:
+        corrected[lid], j = apply_fixes(hyp[lid], ref[lid], fixes_by_line.get(lid, []))
+        judged += [{**x, "approved": ref[lid]} for x in j]
+    verdicts = {v: sum(1 for x in judged if x["verdict"] == v) for v in ("right", "harmful", "neutral", "not_applied")}
+    by_kind: dict[str, dict] = {}
+    for x in judged:
+        k = by_kind.setdefault(x["kind"], {"right": 0, "harmful": 0, "neutral": 0, "not_applied": 0})
+        k[x["verdict"]] += 1
+    # what taking only the clear corrections (spaces and quote marks) would give
+    only_clear = {lid: apply_fixes(hyp[lid], ref[lid], [f for f in fixes_by_line.get(lid, []) if f["mechanical"]])[0]
+                  for lid in ref}
+    (out_dir / f"fixes-{rname}-{pname}.json").write_text(json.dumps(judged, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"after": score([(corrected[l], ref[l]) for l in ref]),
+            "after_clear_only": score([(only_clear[l], ref[l]) for l in ref]),
+            "fixes": len(judged), "verdicts": verdicts, "by_kind": by_kind,
+            "bands": len(jobs), "errors": errors[:20], "error_count": len(errors), "stopped_at_cap": stopped, **use}
+
+
 def test_pages(ms_dir: Path) -> list[tuple[int, dict, Path]]:
     manuscript = load_json(ms_dir / "manuscript.json", {})
     test = (manuscript.get("split") or {}).get("test") or []
@@ -161,7 +212,7 @@ def test_pages(ms_dir: Path) -> list[tuple[int, dict, Path]]:
 
 
 def run(ms_dir: Path, readers: dict[str, Path], proofreaders: list[str], out_dir: Path, *,
-        threads: int = 4, workers: int = 4, max_usd: float = 5.0) -> dict:
+        threads: int = 4, workers: int = 8, max_usd: float = 5.0) -> dict:
     t0 = time.monotonic()
     out_dir.mkdir(parents=True, exist_ok=True)
     pages = test_pages(ms_dir)
@@ -182,55 +233,16 @@ def run(ms_dir: Path, readers: dict[str, Path], proofreaders: list[str], out_dir
     (work / "in").mkdir(parents=True, exist_ok=True)
     altos = [_write_alto(tp, img, work / "in" / f"{n:04d}.xml") for n, tp, img in pages]
     for rname, model in readers.items():
+        print(f"[{rname}] reading {report['approved_lines']} approved lines", flush=True)
         rows = read_lines(model, altos, work / f"read-{rname}", threads)
         hyp = {lid: h for _, lid, _, h in rows}
         ref = {lid: r for _, lid, r, _ in rows}
         reading = {"model": str(model.name), "raw": score([(hyp[l], ref[l]) for l in ref]), "proofreaders": {}}
-        for pname, fn in ask.items():
-            fixes_by_line: dict[str, list] = {}
-            use = {"input_tokens": 0, "output_tokens": 0, "usd": 0.0}
-            errors, stopped = [], False
-            jobs = []
-            for n, tp, img in pages:
-                lines = deepcopy(tp["lines"])
-                for l in lines:
-                    l["text"] = hyp.get(l["id"], "")
-                jobs += [(img, b) for b in review.bands(lines)]
-            # in small batches, so the spending cap can stop the run between them
-            for i in range(0, len(jobs), workers):
-                if spent["usd"] >= max_usd:
-                    stopped = True
-                    break
-                with ThreadPoolExecutor(workers) as ex:
-                    answers = list(ex.map(lambda j: fn(*j), jobs[i:i + workers]))
-                for fixes, u, e in answers:
-                    for f in fixes:
-                        fixes_by_line.setdefault(f["line_id"], []).append(f)
-                    for k in ("input_tokens", "output_tokens"):
-                        use[k] += u.get(k, 0)
-                    use["usd"] = round(use["usd"] + u.get("usd", 0.0), 5)
-                    spent["usd"] += u.get("usd", 0.0)
-                    if e:
-                        errors.append(e)
-            corrected, judged = {}, []
-            for lid in ref:
-                corrected[lid], j = apply_fixes(hyp[lid], ref[lid], fixes_by_line.get(lid, []))
-                judged += [{**x, "approved": ref[lid]} for x in j]
-            verdicts = {v: sum(1 for x in judged if x["verdict"] == v) for v in ("right", "harmful", "neutral", "not_applied")}
-            by_kind: dict[str, dict] = {}
-            for x in judged:
-                k = by_kind.setdefault(x["kind"], {"right": 0, "harmful": 0, "neutral": 0, "not_applied": 0})
-                k[x["verdict"]] += 1
-            # what taking only the clear corrections (spaces and quote marks) would give
-            only_clear = {lid: apply_fixes(hyp[lid], ref[lid], [f for f in fixes_by_line.get(lid, []) if f["mechanical"]])[0]
-                          for lid in ref}
-            reading["proofreaders"][pname] = {
-                "after": score([(corrected[l], ref[l]) for l in ref]),
-                "after_clear_only": score([(only_clear[l], ref[l]) for l in ref]),
-                "fixes": len(judged), "verdicts": verdicts, "by_kind": by_kind,
-                "bands": len(jobs), "errors": errors[:20], "error_count": len(errors), "stopped_at_cap": stopped,
-                **use}
-            (out_dir / f"fixes-{rname}-{pname}.json").write_text(json.dumps(judged, ensure_ascii=False, indent=1), encoding="utf-8")
+        # both AIs at once, each with its own pool of workers
+        with ThreadPoolExecutor(len(ask)) as ex:
+            done = dict(zip(ask, ex.map(lambda item: _proofread(item[0], item[1], rname, pages, hyp, ref, out_dir,
+                                                                 workers, spent, max_usd), ask.items())))
+        reading["proofreaders"] = done
         report["readings"][rname] = reading
     report["ai_usd"] = round(spent["usd"], 4)
     report["seconds"] = round(time.monotonic() - t0, 1)
