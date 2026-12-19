@@ -51,9 +51,14 @@ def must(p: subprocess.CompletedProcess, what: str) -> str:
     return p.stdout
 
 
+def read_json(text: str):
+    """`modal volume get ... -` can print more after the file, so read only the first JSON value."""
+    return json.JSONDecoder().raw_decode(text.lstrip())[0]
+
+
 def names(listing: str) -> list[str]:
     out = []
-    for item in json.loads(listing or "[]"):
+    for item in read_json(listing or "[]"):
         if isinstance(item, dict):
             v = next((item[k] for k in item if k.lower() in ("filename", "path", "name")), "")
         else:
@@ -93,9 +98,9 @@ def main() -> None:
     test_reg: dict = {}
     got = test("get", "models/registry.json", "-")
     if got.returncode == 0 and got.stdout.strip():
-        test_reg = json.loads(got.stdout)
+        test_reg = read_json(got.stdout)
 
-    prod_reg = json.loads(must(prod("get", "models/registry.json", "-"), "Reading production registry"))
+    prod_reg = read_json(must(prod("get", "models/registry.json", "-"), "Reading production registry"))
     general_v = prod_reg.get("general", {}).get("active")
     if not general_v:
         sys.exit("Production has no active general model")
@@ -111,7 +116,7 @@ def main() -> None:
         must(prod("get", f"models/{layer}/{version}/{weights}", str(local / weights)), f"Copying {layer}/{version}")
         metrics = {}
         if "metrics.json" in files:
-            metrics = plain(json.loads(must(prod("get", f"models/{layer}/{version}/metrics.json", "-"), "metrics")))
+            metrics = plain(read_json(must(prod("get", f"models/{layer}/{version}/metrics.json", "-"), "metrics")))
         metrics["copied_from"] = MARK
         (local / "metrics.json").write_text(json.dumps(metrics, ensure_ascii=False, indent=1), encoding="utf-8")
         for f in sorted(local.iterdir()):
