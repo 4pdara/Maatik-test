@@ -79,9 +79,24 @@ def best(files: list[str]) -> str | None:
     return sorted(cands, key=score)[-1] if cands else None
 
 
+_DROP = object()
+
+
+def _clean(v):
+    """Numbers, short strings and dicts of them; lists (manuscripts, lines) are dropped."""
+    if isinstance(v, (int, float, bool)) or v is None or (isinstance(v, str) and len(v) <= 120):
+        return v
+    if isinstance(v, dict):
+        out = {k: c for k, x in v.items() if "manuscript" not in k and (c := _clean(x)) is not _DROP}
+        return out
+    return _DROP
+
+
 def plain(metrics: dict) -> dict:
-    return {k: v for k, v in metrics.items()
-            if isinstance(v, (int, float, bool)) or v is None or (isinstance(v, str) and len(v) <= 120)}
+    """metrics.json without lists of manuscripts or lines, per-manuscript scores or the training
+    log, but with the scores (before/after) the models page shows."""
+    return {k: c for k, v in metrics.items()
+            if "manuscript" not in k and k != "training" and (c := _clean(v)) is not _DROP}
 
 
 def main() -> None:

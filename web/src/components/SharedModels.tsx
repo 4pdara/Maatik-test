@@ -7,8 +7,8 @@ import { PERMISSIONS, SCRIPT_TYPES } from "./ManuscriptSettings";
 interface Score { cer: number | null; wer: number | null; lines: number; chars: number }
 interface SharedVersion {
   layer: string; version: string; trained_from: string; created_at: string; started_by: string | null;
-  train_manuscripts: string[]; holdout: string[]; train_lines: number; train_pages: number;
-  before: Score; after: Score | null; promoted: boolean; seconds: number;
+  train_manuscripts?: string[]; holdout?: string[]; train_lines?: number; train_pages?: number;
+  before?: Score; after: Score | null; promoted: boolean; seconds: number;
 }
 interface Layer {
   layer: string; label: string; active: string | null; versions: SharedVersion[]; eligible: string[];
@@ -104,9 +104,9 @@ function LayerCard({ layer, names }: { layer: Layer; names: Record<string, strin
               {layer.versions.map((v) => (
                 <tr key={v.version} className={v.version === layer.active ? "bg-accent-tint" : ""}>
                   <td data-k="גרסה" className="border-b border-line p-2">{v.version}</td>
-                  <td data-k="למד מ-" className="border-b border-line p-2">{v.train_manuscripts.length} כתבי יד, {v.train_lines} שורות</td>
-                  <td data-k="המבחן (כתב יד בצד)" className="border-b border-line p-2">{v.holdout.map((h) => names[h] ?? h).join(", ")}</td>
-                  <td data-k="שגיאות לפני" className="border-b border-line p-2">{pct(v.before.cer)}</td>
+                  <td data-k="למד מ-" className="border-b border-line p-2">{v.train_manuscripts ? `${v.train_manuscripts.length} כתבי יד, ` : ""}{v.train_lines ?? "—"} שורות</td>
+                  <td data-k="המבחן (כתב יד בצד)" className="border-b border-line p-2">{v.holdout?.length ? v.holdout.map((h) => names[h] ?? h).join(", ") : "—"}</td>
+                  <td data-k="שגיאות לפני" className="border-b border-line p-2">{pct(v.before?.cer)}</td>
                   <td data-k="שגיאות אחרי" className={`border-b border-line p-2 ${v.promoted ? "" : "text-danger"}`}>{pct(v.after?.cer)}</td>
                   <td data-k="מצב" className="border-b border-line p-2">{v.version === layer.active ? <b>פעילה</b> : v.promoted ? "הוחלפה" : "לא שיפרה"}</td>
                 </tr>
