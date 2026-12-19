@@ -1,0 +1,22 @@
+name: peek-experiment
+
+# Lists the files of the newest proofread-compare run in the test site (progress check).
+on:
+  workflow_dispatch:
+
+jobs:
+  peek:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MODAL_ENVIRONMENT: maatik-test
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - run: pip install modal==1.6.4
+      - run: |
+          last=$(modal volume ls maatik-test-data experiments/proofread-compare | tail -n 1 | awk '{print $1}')
+          echo "run: $last"
+          modal volume ls maatik-test-data "$last"
+          modal volume ls maatik-test-data "$last/work" || true
+          for d in read-base read-general; do echo "== $d"; modal volume ls maatik-test-data "$last/work/$d" || true; done
