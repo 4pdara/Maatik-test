@@ -97,7 +97,7 @@ def ask_gemini(img_path: Path, band: list[dict]) -> tuple[list[dict], dict, str 
     err = None
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(req, timeout=180) as r:
+            with urllib.request.urlopen(req, timeout=600) as r:  # thinking "high" can take minutes
                 reply = json.loads(r.read())
             tin, tout = _gemini_tokens(reply)
             use = {"input_tokens": tin, "output_tokens": tout,
@@ -111,7 +111,7 @@ def ask_gemini(img_path: Path, band: list[dict]) -> tuple[list[dict], dict, str 
         except urllib.error.HTTPError as e:
             err = f"Gemini HTTP {e.code}: {e.read()[:300].decode(errors='replace')}"
             if e.code not in (429, 500, 502, 503, 504):
-                break
+                break  # 402 (no credit), 400, 403: retrying does not help
         except Exception as e:  # noqa: BLE001
             err = f"Gemini {type(e).__name__}"
         time.sleep(5 * (attempt + 1))
