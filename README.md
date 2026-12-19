@@ -1,5 +1,9 @@
 # מעתיק · אתר בדיקה
 
+**כתובת האתר:** https://pdara-maatik-test--maatik-test-web.us-east.modal.run
+
+כתובת המנוע (API): https://pdara-maatik-test--maatik-test-engine-api.us-east.modal.run
+
 עותק נפרד של מעתיק לניסוי הגהת AI (Gemini) אחרי זיהוי, ואימון מחדש של המודל מהשורות המוגהות.
 
 - מקור: 4pdara/maatik, הקומיט שבקובץ SOURCE. המאגר הראשי לא משתנה מכאן.
