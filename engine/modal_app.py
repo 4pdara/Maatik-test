@@ -1226,6 +1226,70 @@ def compare_base_models(slug: str, models: str = "ppocrv6-small,ppocrv6-medium",
     return record
 
 
+# Test site only: Gemini against Claude as proofreaders of our reading (the owner, 18-19.12.2026).
+GEMINI_SECRET_NAME = "maatik-test-gemini"  # GEMINI_API_KEY, written by deploy-engine.yml
+proofread_image = image.uv_pip_install("anthropic==2.19.0", "pillow==12.0.0")
+
+
+@app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=2 * 3600,
+              secrets=[modal.Secret.from_name(ASSISTANT_SECRET_NAME), modal.Secret.from_name(GEMINI_SECRET_NAME)])
+def proofread_compare(slug: str, readers: str = "base,general", proofreaders: str = "gemini,claude",
+                      max_usd: float = 5.0) -> dict:
+    """Read the approved lines of the test pages with each model and have each AI proofread
+    each reading (maatik_engine/proofread_compare.py). The manuscript is not changed. The AI
+    calls stop once max_usd is spent."""
+    import os
+
+    from maatik_engine import proofread_compare as pc
+    from maatik_engine import shared
+
+    names = [r.strip() for r in readers.split(",") if r.strip()]
+    who = [p.strip() for p in proofreaders.split(",") if p.strip()]
+    if not names or set(names) - {"base", "general"} or not who or set(who) - {"gemini", "claude"} or not 0 < max_usd <= 20:
+        raise ValueError("bad parameters")
+    for p in who:
+        key = "GEMINI_API_KEY" if p == "gemini" else "ANTHROPIC_API_KEY"
+        if not os.environ.get(key):
+            raise ValueError(f"{key} is missing in the test site's secrets")
+    volume.reload()
+    base = MODELS / DEFAULT_MODEL / BASE_MODELS[DEFAULT_MODEL]["filename"]
+    models = {}
+    for r in names:
+        if r == "base":
+            models[r] = base
+        else:
+            hit = shared.active_weights(SHARED, "general")
+            if not hit:
+                raise ValueError("no active general model in the test site")
+            models[r] = hit[0]
+    t0 = time.monotonic()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    out = DATA / "experiments" / "proofread-compare" / f"{slug}-{stamp}"
+    record = {"kind": "proofread-compare", "slug": slug, "readers": names, "proofreaders": who,
+              "out": str(out), "started_at": datetime.now(timezone.utc).isoformat()}
+    _start_run(slug, record)
+    try:
+        report = pc.run(_ms_dir(slug), models, who, out, threads=3, workers=4, max_usd=max_usd)
+        record.update(status="ok", report=report)
+    except Exception as e:  # noqa: BLE001
+        record.update(status="failed", error=str(e)[:2000])
+        raise
+    finally:
+        seconds = round(time.monotonic() - t0, 2)
+        record.update(seconds=seconds, estimated_usd=_estimate_usd(seconds, 4.0, 8192))
+        _log_run(slug, record)
+        volume.commit()
+    return record
+
+
+@app.local_entrypoint()
+def run_proofread_compare(slug: str, readers: str = "base,general", proofreaders: str = "gemini,claude",
+                          max_usd: float = 3.0):
+    """For the proofread-compare workflow: run the comparison and print its report."""
+    record = proofread_compare.remote(slug, readers, proofreaders, max_usd)
+    print(json.dumps(record, ensure_ascii=False, indent=1))
+
+
 @app.function(volumes={DATA.as_posix(): volume}, cpu=TRAIN_CPU, memory=TRAIN_MEMORY_MIB, timeout=3 * 3600)
 def e2e_synthetic(pages: int = 8, n_test: int = 2, epochs: int = 10) -> dict:
     """Whole pipeline on a synthetic manuscript with known truth (see maatik_engine/e2e.py)."""

@@ -1,0 +1,238 @@
+"""Which AI proofreads our reading better: Gemini or Claude (the owner's experiment, 18-19.12.2026).
+
+For one manuscript, the approved lines of its test pages are read again with each model
+(the base model and the general model), in their own approved outlines. Each reading is then
+proofread by each AI with the same request the site's AI page check uses (review.PROMPT and
+review.SCHEMA): the scan of a few lines and their text, and a list of corrections back.
+
+Measured against the approved text of the same lines, for every reading and every AI:
+- the error rate (letters and words) before and after taking every correction;
+- each correction on its own: right (the line gets closer to the approved text), harmful
+  (further from it) or neither;
+- the cost of the AI calls.
+
+An experiment only: the manuscript's pages, split and models are read and never written. The
+report is saved under experiments/proofread-compare/ in the test site's volume.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import pagejson as pj
+from . import review
+from .calibrate import _write_alto, load_json, read_lines
+from .metrics import edit_distance, normalize, score
+
+GEMINI = {"url": "https://generativelanguage.googleapis.com/v1beta/interactions", "api_revision": "2026-05-20",
+          "model": "gemini-3.8-flash", "thinking_level": "high", "resolution": "high",
+          # ai.google.dev pricing, paid tier, read 19.12.2026 (rates until 31.12.2026; from
+          # 1.1.2027 they double to 1.50 / 7.50). Output includes thinking tokens.
+          "usd_per_mtok_in": 0.75, "usd_per_mtok_out": 3.75}
+
+
+def _gemini_tokens(reply: dict) -> tuple[int, int]:
+    """(input, output) tokens from the reply's usage, wherever the API puts them."""
+    tin = tout = 0
+
+    def walk(o, in_usage=False):
+        nonlocal tin, tout
+        if isinstance(o, dict):
+            for k, v in o.items():
+                u = in_usage or "usage" in k.lower()
+                kl = k.lower()
+                if u and isinstance(v, int) and "token" in kl and "cached" not in kl:
+                    if "input" in kl or "prompt" in kl:
+                        tin += v
+                    elif any(w in kl for w in ("output", "candidate", "thought", "reasoning")):
+                        tout += v
+                    # a grand total ("total_tokens") would count everything twice
+                else:
+                    walk(v, u)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v, in_usage)
+
+    walk(reply)
+    return tin, tout
+
+
+def _gemini_texts(o, out: list) -> list:
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == "text" and isinstance(v, str):
+                out.append(v)
+            else:
+                _gemini_texts(v, out)
+    elif isinstance(o, list):
+        for v in o:
+            _gemini_texts(v, out)
+    return out
+
+
+def ask_gemini(img_path: Path, band: list[dict]) -> tuple[list[dict], dict, str | None]:
+    """The same request as review.ask_band, sent to Gemini: (corrections, use, error)."""
+    text = "\n".join(f"{k + 1}: {l.get('text') or ''}" for k, l in enumerate(band))
+    body = {"model": GEMINI["model"],
+            "input": [{"type": "text", "text": review.PROMPT.format(n=len(band), lines=text)},
+                      {"type": "image", "data": base64.b64encode(review.band_jpeg(img_path, band)).decode(),
+                       "mime_type": "image/jpeg", "resolution": GEMINI["resolution"]}],
+            "generation_config": {"thinking_level": GEMINI["thinking_level"]},
+            "response_format": {"type": "text", "mime_type": "application/json", "schema": review.SCHEMA}}
+    req = urllib.request.Request(GEMINI["url"], data=json.dumps(body).encode(), method="POST", headers={
+        "x-goog-api-key": os.environ["GEMINI_API_KEY"], "Content-Type": "application/json",
+        "Api-Revision": GEMINI["api_revision"]})
+    err = None
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                reply = json.loads(r.read())
+            tin, tout = _gemini_tokens(reply)
+            use = {"input_tokens": tin, "output_tokens": tout,
+                   "usd": round(tin / 1e6 * GEMINI["usd_per_mtok_in"] + tout / 1e6 * GEMINI["usd_per_mtok_out"], 5)}
+            for t in reversed(_gemini_texts(reply, [])):
+                try:
+                    return review.clean_fixes(json.loads(t).get("fixes"), band), use, None
+                except (ValueError, AttributeError):
+                    continue
+            return [], use, "Gemini returned no JSON"
+        except urllib.error.HTTPError as e:
+            err = f"Gemini HTTP {e.code}: {e.read()[:300].decode(errors='replace')}"
+            if e.code not in (429, 500, 502, 503, 504):
+                break
+        except Exception as e:  # noqa: BLE001
+            err = f"Gemini {type(e).__name__}"
+        time.sleep(5 * (attempt + 1))
+    return [], {}, err
+
+
+def _ask_claude_factory():
+    import anthropic
+
+    client = anthropic.Anthropic(max_retries=4)  # reads ANTHROPIC_API_KEY
+    return lambda img, band: review.ask_band(client, img, band)
+
+
+def _dist(a: str, b: str) -> int:
+    return edit_distance(normalize(a), normalize(b))
+
+
+def apply_fixes(hyp: str, ref: str, fixes: list[dict]) -> tuple[str, list[dict]]:
+    """Take the corrections of one line in order. Each is judged on its own, against the text
+    as it stands when it is taken: right, harmful or neither (same distance to the approved text)."""
+    cur, judged = hyp, []
+    for f in fixes:
+        new = review.replace_once(cur, f["from"], f["to"])
+        if new is None:
+            judged.append({**f, "verdict": "not_applied"})
+            continue
+        before, after = _dist(cur, ref), _dist(new, ref)
+        verdict = "right" if after < before else "harmful" if after > before else "neutral"
+        judged.append({**f, "verdict": verdict, "before": cur, "after": new})
+        cur = new
+    return cur, judged
+
+
+def test_pages(ms_dir: Path) -> list[tuple[int, dict, Path]]:
+    manuscript = load_json(ms_dir / "manuscript.json", {})
+    test = (manuscript.get("split") or {}).get("test") or []
+    if not test:
+        raise ValueError("no test pages: the manuscript has no split yet")
+    out = []
+    for n in test:
+        page = load_json(ms_dir / "pages" / f"{n:04d}.json")
+        if not page:
+            continue
+        tp = pj.training_page(page)
+        if tp["lines"]:
+            out.append((n, tp, ms_dir / "pages" / page["image"]["file"]))
+    if not out:
+        raise ValueError("no approved lines on the test pages")
+    return out
+
+
+def run(ms_dir: Path, readers: dict[str, Path], proofreaders: list[str], out_dir: Path, *,
+        threads: int = 4, workers: int = 4, max_usd: float = 5.0) -> dict:
+    t0 = time.monotonic()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pages = test_pages(ms_dir)
+    ask = {}
+    if "claude" in proofreaders:
+        ask["claude"] = _ask_claude_factory()
+    if "gemini" in proofreaders:
+        ask["gemini"] = ask_gemini
+    spent = {"usd": 0.0}
+    report = {"manuscript": ms_dir.name, "test_pages": [n for n, _, _ in pages],
+              "approved_lines": sum(len(tp["lines"]) for _, tp, _ in pages),
+              "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              "prompt": "review.PROMPT (the site's AI page check)", "claude_model": review.MODEL,
+              "claude_effort": review.EFFORT, "gemini": {k: v for k, v in GEMINI.items() if k != "url"},
+              "max_usd": max_usd, "readings": {}}
+
+    work = out_dir / "work"
+    (work / "in").mkdir(parents=True, exist_ok=True)
+    altos = [_write_alto(tp, img, work / "in" / f"{n:04d}.xml") for n, tp, img in pages]
+    for rname, model in readers.items():
+        rows = read_lines(model, altos, work / f"read-{rname}", threads)
+        hyp = {lid: h for _, lid, _, h in rows}
+        ref = {lid: r for _, lid, r, _ in rows}
+        reading = {"model": str(model.name), "raw": score([(hyp[l], ref[l]) for l in ref]), "proofreaders": {}}
+        for pname, fn in ask.items():
+            fixes_by_line: dict[str, list] = {}
+            use = {"input_tokens": 0, "output_tokens": 0, "usd": 0.0}
+            errors, stopped = [], False
+            jobs = []
+            for n, tp, img in pages:
+                lines = deepcopy(tp["lines"])
+                for l in lines:
+                    l["text"] = hyp.get(l["id"], "")
+                jobs += [(img, b) for b in review.bands(lines)]
+            # in small batches, so the spending cap can stop the run between them
+            for i in range(0, len(jobs), workers):
+                if spent["usd"] >= max_usd:
+                    stopped = True
+                    break
+                with ThreadPoolExecutor(workers) as ex:
+                    answers = list(ex.map(lambda j: fn(*j), jobs[i:i + workers]))
+                for fixes, u, e in answers:
+                    for f in fixes:
+                        fixes_by_line.setdefault(f["line_id"], []).append(f)
+                    for k in ("input_tokens", "output_tokens"):
+                        use[k] += u.get(k, 0)
+                    use["usd"] = round(use["usd"] + u.get("usd", 0.0), 5)
+                    spent["usd"] += u.get("usd", 0.0)
+                    if e:
+                        errors.append(e)
+            corrected, judged = {}, []
+            for lid in ref:
+                corrected[lid], j = apply_fixes(hyp[lid], ref[lid], fixes_by_line.get(lid, []))
+                judged += [{**x, "approved": ref[lid]} for x in j]
+            verdicts = {v: sum(1 for x in judged if x["verdict"] == v) for v in ("right", "harmful", "neutral", "not_applied")}
+            by_kind: dict[str, dict] = {}
+            for x in judged:
+                k = by_kind.setdefault(x["kind"], {"right": 0, "harmful": 0, "neutral": 0, "not_applied": 0})
+                k[x["verdict"]] += 1
+            # what taking only the clear corrections (spaces and quote marks) would give
+            only_clear = {lid: apply_fixes(hyp[lid], ref[lid], [f for f in fixes_by_line.get(lid, []) if f["mechanical"]])[0]
+                          for lid in ref}
+            reading["proofreaders"][pname] = {
+                "after": score([(corrected[l], ref[l]) for l in ref]),
+                "after_clear_only": score([(only_clear[l], ref[l]) for l in ref]),
+                "fixes": len(judged), "verdicts": verdicts, "by_kind": by_kind,
+                "bands": len(jobs), "errors": errors[:20], "error_count": len(errors), "stopped_at_cap": stopped,
+                **use}
+            (out_dir / f"fixes-{rname}-{pname}.json").write_text(json.dumps(judged, ensure_ascii=False, indent=1), encoding="utf-8")
+        report["readings"][rname] = reading
+    report["ai_usd"] = round(spent["usd"], 4)
+    report["seconds"] = round(time.monotonic() - t0, 1)
+    (out_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    return report

@@ -1,0 +1,54 @@
+name: proofread-compare
+
+# Gemini against Claude as proofreaders of our reading, on one manuscript's approved test pages,
+# for the base model and the general model (engine/maatik_engine/proofread_compare.py).
+# By hand only. Costs AI calls; stops once max_usd is spent.
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "Manuscript"
+        type: string
+        required: true
+      readers:
+        description: "Readings: base, general"
+        type: string
+        default: "base,general"
+      proofreaders:
+        description: "Proofreaders: gemini, claude"
+        type: string
+        default: "gemini,claude"
+      max_usd:
+        description: "Stop the AI calls after this many dollars"
+        type: string
+        default: "3"
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install Modal
+        run: pip install modal==1.6.4
+      - name: Only the test environment
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - name: Run the comparison
+        working-directory: engine
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          SLUG: ${{ inputs.slug }}
+          READERS: ${{ inputs.readers }}
+          PROOFREADERS: ${{ inputs.proofreaders }}
+          MAX_USD: ${{ inputs.max_usd }}
+        run: |
+          modal run modal_app.py::run_proofread_compare --slug "$SLUG" --readers "$READERS" \
+            --proofreaders "$PROOFREADERS" --max-usd "$MAX_USD" > result.txt
+          tail -c 20000 result.txt
