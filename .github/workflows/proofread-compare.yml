@@ -30,6 +30,10 @@ on:
         description: "An earlier unfinished run of this manuscript was stopped by hand"
         type: boolean
         default: false
+      extra:
+        description: "More options, e.g. band_offset=0 max_bands=1 workers=1 gemini_max_output=15000"
+        type: string
+        default: ""
       max_usd:
         description: "Stop the AI calls after this many dollars"
         type: string
@@ -63,8 +67,16 @@ jobs:
           MAX_USD: ${{ inputs.max_usd }}
           GEMINI_THINKING: ${{ inputs.gemini_thinking }}
           GEMINI_MODEL: ${{ inputs.gemini_model }}
+          EXTRA: ${{ inputs.extra }}
           STOPPED_FLAG: ${{ inputs.previous_run_stopped && '--previous-run-stopped' || '' }}
         run: |
           set -o pipefail
+          EXTRA_FLAGS=""
+          for kv in $EXTRA; do
+            k="${kv%%=*}"; v="${kv#*=}"
+            case "$k" in band_offset|max_bands|workers|gemini_max_output) ;; *) echo "unknown option $k"; exit 1;; esac
+            case "$v" in ''|*[!0-9]*) echo "bad value for $k"; exit 1;; esac
+            EXTRA_FLAGS="$EXTRA_FLAGS --${k//_/-} $v"
+          done
           modal run modal_app.py::run_proofread_compare --slug "$SLUG" --readers "$READERS" \
-            --proofreaders "$PROOFREADERS" --max-usd "$MAX_USD" --gemini-thinking "$GEMINI_THINKING" --gemini-model "$GEMINI_MODEL" $STOPPED_FLAG 2>&1 | tee result.txt
+            --proofreaders "$PROOFREADERS" --max-usd "$MAX_USD" --gemini-thinking "$GEMINI_THINKING" --gemini-model "$GEMINI_MODEL" $STOPPED_FLAG $EXTRA_FLAGS 2>&1 | tee result.txt

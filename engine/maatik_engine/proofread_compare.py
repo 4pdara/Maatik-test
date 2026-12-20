@@ -170,7 +170,8 @@ def apply_fixes(hyp: str, ref: str, fixes: list[dict]) -> tuple[str, list[dict]]
     return cur, judged
 
 
-def _proofread(pname, fn, rname, pages, hyp, ref, out_dir, workers, spent, max_usd) -> dict:
+def _proofread(pname, fn, rname, pages, hyp, ref, out_dir, workers, spent, max_usd,
+               band_offset: int = 0, max_bands: int | None = None) -> dict:
     fixes_by_line: dict[str, list] = {}
     use = {"input_tokens": 0, "output_tokens": 0, "usd": 0.0}
     errors, stopped = [], False
@@ -180,6 +181,9 @@ def _proofread(pname, fn, rname, pages, hyp, ref, out_dir, workers, spent, max_u
         for l in lines:
             l["text"] = hyp.get(l["id"], "")
         jobs += [(img, b) for b in review.bands(lines)]
+    all_bands = len(jobs)
+    jobs = jobs[band_offset:band_offset + max_bands] if max_bands else jobs[band_offset:]
+    covered: set[str] = set()
     # in batches, so the spending cap can stop the run between them
     worst = worst_cost(pname)
     for i in range(0, len(jobs), workers):
@@ -192,7 +196,9 @@ def _proofread(pname, fn, rname, pages, hyp, ref, out_dir, workers, spent, max_u
             spent["usd"] += worst * len(batch)
         with ThreadPoolExecutor(workers) as ex:
             answers = list(ex.map(lambda j: fn(*j), batch))
-        for fixes, u, e in answers:
+        for (img_, band), (fixes, u, e) in zip(batch, answers):
+            if not e:
+                covered.update(l["id"] for l in band)
             for f in fixes:
                 fixes_by_line.setdefault(f["line_id"], []).append(f)
             for k in ("input_tokens", "output_tokens"):
@@ -205,7 +211,8 @@ def _proofread(pname, fn, rname, pages, hyp, ref, out_dir, workers, spent, max_u
                 spent["usd"] += real - worst
             if e:
                 errors.append(e)
-        print(f"[{rname}/{pname}] {min(i + workers, len(jobs))}/{len(jobs)} bands, ${use['usd']:.3f}", flush=True)
+        print(f"[{rname}/{pname}] {min(i + workers, len(jobs))}/{len(jobs)} bands, ${use['usd']:.3f}, "
+              f"answered lines so far {len(covered)}", flush=True)
     corrected, judged = {}, []
     for lid in ref:
         corrected[lid], j = apply_fixes(hyp[lid], ref[lid], fixes_by_line.get(lid, []))
@@ -219,7 +226,11 @@ def _proofread(pname, fn, rname, pages, hyp, ref, out_dir, workers, spent, max_u
     only_clear = {lid: apply_fixes(hyp[lid], ref[lid], [f for f in fixes_by_line.get(lid, []) if f["mechanical"]])[0]
                   for lid in ref}
     (out_dir / f"fixes-{rname}-{pname}.json").write_text(json.dumps(judged, ensure_ascii=False, indent=1), encoding="utf-8")
+    cov = [l for l in ref if l in covered]
     return {"after": score([(corrected[l], ref[l]) for l in ref]),
+            "answered_lines": len(cov), "all_bands": all_bands, "band_offset": band_offset,
+            "raw_answered": score([(hyp[l], ref[l]) for l in cov]) if cov else None,
+            "after_answered": score([(corrected[l], ref[l]) for l in cov]) if cov else None,
             "after_clear_only": score([(only_clear[l], ref[l]) for l in ref]),
             "fixes": len(judged), "verdicts": verdicts, "by_kind": by_kind,
             "bands": len(jobs), "errors": errors[:20], "error_count": len(errors), "stopped_at_cap": stopped, **use}
@@ -244,9 +255,11 @@ def test_pages(ms_dir: Path) -> list[tuple[int, dict, Path]]:
 
 
 def run(ms_dir: Path, readers: dict[str, Path], proofreaders: list[str], out_dir: Path, *,
-        threads: int = 4, workers: int = 8, max_usd: float = 5.0) -> dict:
+        threads: int = 4, workers: int = 8, max_usd: float = 5.0,
+        band_offset: int = 0, max_bands: int | None = None) -> dict:
     t0 = time.monotonic()
     GEMINI["thinking_level"] = os.environ.get("GEMINI_THINKING", GEMINI["thinking_level"])
+    GEMINI["max_output_tokens"] = int(os.environ.get("GEMINI_MAX_OUTPUT", GEMINI["max_output_tokens"]))
     set_gemini_model(os.environ.get("GEMINI_MODEL", GEMINI["model"]))
     out_dir.mkdir(parents=True, exist_ok=True)
     pages = test_pages(ms_dir)
@@ -261,7 +274,7 @@ def run(ms_dir: Path, readers: dict[str, Path], proofreaders: list[str], out_dir
               "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "prompt": "review.PROMPT (the site's AI page check)", "claude_model": review.MODEL,
               "claude_effort": review.EFFORT, "gemini": {k: v for k, v in GEMINI.items() if k != "url"},
-              "max_usd": max_usd, "readings": {}}
+              "max_usd": max_usd, "band_offset": band_offset, "max_bands": max_bands, "readings": {}}
 
     work = out_dir / "work"
     (work / "in").mkdir(parents=True, exist_ok=True)
@@ -275,7 +288,7 @@ def run(ms_dir: Path, readers: dict[str, Path], proofreaders: list[str], out_dir
         # both AIs at once, each with its own pool of workers
         with ThreadPoolExecutor(len(ask)) as ex:
             done = dict(zip(ask, ex.map(lambda item: _proofread(item[0], item[1], rname, pages, hyp, ref, out_dir,
-                                                                 workers, spent, max_usd), ask.items())))
+                                                                 workers, spent, max_usd, band_offset, max_bands), ask.items())))
         reading["proofreaders"] = done
         report["readings"][rname] = reading
     report["ai_usd"] = round(spent["usd"], 4)

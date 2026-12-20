@@ -1237,7 +1237,8 @@ proofread_image = image  # anthropic is in the main image (added for the test si
               secrets=[modal.Secret.from_name(ASSISTANT_SECRET_NAME), modal.Secret.from_name(GEMINI_SECRET_NAME)])
 def proofread_compare(slug: str, readers: str = "base,general", proofreaders: str = "gemini,claude",
                       max_usd: float = 5.0, gemini_thinking: str = "medium",
-                      gemini_model: str = "gemini-4-neon", previous_run_stopped: bool = False) -> dict:
+                      gemini_model: str = "gemini-4-neon", previous_run_stopped: bool = False,
+                      band_offset: int = 0, max_bands: int = 0, workers: int = 4, gemini_max_output: int = 12000) -> dict:
     """Read the approved lines of the test pages with each model and have each AI proofread
     each reading (maatik_engine/proofread_compare.py). The manuscript is not changed. The AI
     calls stop once max_usd is spent."""
@@ -1254,6 +1255,9 @@ def proofread_compare(slug: str, readers: str = "base,general", proofreaders: st
     if gemini_model not in ("gemini-4-neon", "gemini-3.8-flash"):
         raise ValueError("bad gemini_model")
     os.environ["GEMINI_MODEL"] = gemini_model
+    if not (0 <= band_offset <= 100 and 0 <= max_bands <= 100 and 1 <= workers <= 8 and 2000 <= gemini_max_output <= 32000):
+        raise ValueError("bad band window, workers or output limit")
+    os.environ["GEMINI_MAX_OUTPUT"] = str(gemini_max_output)
     if not names or set(names) - {"base", "general"} or not who or set(who) - {"gemini", "claude"} or not 0 < max_usd <= 20:
         raise ValueError("bad parameters")
     for p in who:
@@ -1287,7 +1291,8 @@ def proofread_compare(slug: str, readers: str = "base,general", proofreaders: st
               "out": str(out), "started_at": datetime.now(timezone.utc).isoformat()}
     _start_run(slug, record)
     try:
-        report = pc.run(_ms_dir(slug), models, who, out, threads=3, workers=4, max_usd=max_usd)
+        report = pc.run(_ms_dir(slug), models, who, out, threads=3, workers=workers, max_usd=max_usd,
+                        band_offset=band_offset, max_bands=max_bands or None)
         record.update(status="ok", report=report)
     except Exception as e:  # noqa: BLE001
         record.update(status="failed", error=str(e)[:2000])
@@ -1303,10 +1308,11 @@ def proofread_compare(slug: str, readers: str = "base,general", proofreaders: st
 @app.local_entrypoint()
 def run_proofread_compare(slug: str, readers: str = "base,general", proofreaders: str = "gemini,claude",
                           max_usd: float = 3.0, gemini_thinking: str = "medium", gemini_model: str = "gemini-4-neon",
-                          previous_run_stopped: bool = False):
+                          previous_run_stopped: bool = False, band_offset: int = 0, max_bands: int = 0,
+                          workers: int = 4, gemini_max_output: int = 12000):
     """For the proofread-compare workflow: run the comparison and print its report."""
     record = proofread_compare.remote(slug, readers, proofreaders, max_usd, gemini_thinking, gemini_model,
-                                      previous_run_stopped)
+                                      previous_run_stopped, band_offset, max_bands, workers, gemini_max_output)
     print(json.dumps(record, ensure_ascii=False, indent=1))
 
 
