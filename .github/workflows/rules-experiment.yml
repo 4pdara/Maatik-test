@@ -20,7 +20,7 @@ on:
         type: string
         required: true
       effort:
-        description: "Claude effort: low, medium, high"
+        description: "Claude effort for run B, one or more: low,medium,high"
         type: string
         default: "low"
       max_usd:
@@ -29,6 +29,14 @@ on:
       previous_run_stopped:
         type: boolean
         default: false
+      reuse_run:
+        description: "Take the learning pass and run A from this earlier run (its folder name)"
+        type: string
+        default: ""
+      gates:
+        description: "Code gates on run B's corrections"
+        type: boolean
+        default: true
 
 env:
   MODAL_ENVIRONMENT: maatik-test
@@ -56,8 +64,12 @@ jobs:
           EFFORT: ${{ inputs.effort }}
           MAX_USD: ${{ inputs.max_usd }}
           STOPPED_FLAG: ${{ inputs.previous_run_stopped && '--previous-run-stopped' || '' }}
+          REUSE: ${{ inputs.reuse_run }}
+          GATES_FLAG: ${{ inputs.gates && '--gates' || '--no-gates' }}
         run: |
           set -o pipefail
           case "$LEARN$TEST" in *[!0-9,]*) echo "pages: digits and commas only"; exit 1;; esac
+          case "$EFFORT" in *[!a-z,]*) echo "effort: low,medium,high"; exit 1;; esac
+          case "$REUSE" in *[!a-zA-Z0-9-]*) echo "reuse_run: a folder name"; exit 1;; esac
           modal run modal_app.py::run_rules_experiment --slug "$SLUG" --learn "$LEARN" --test "$TEST" \
-            --effort "$EFFORT" --max-usd "$MAX_USD" $STOPPED_FLAG 2>&1 | tee result.txt
+            --effort "$EFFORT" --max-usd "$MAX_USD" --reuse-run "$REUSE" $GATES_FLAG $STOPPED_FLAG 2>&1 | tee result.txt

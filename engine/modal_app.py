@@ -1321,7 +1321,8 @@ def run_proofread_compare(slug: str, readers: str = "base,general", proofreaders
 @app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=2 * 3600,
               retries=0, secrets=[modal.Secret.from_name(ASSISTANT_SECRET_NAME)])
 def rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_usd: float = 5.0,
-                     workers: int = 4, previous_run_stopped: bool = False) -> dict:
+                     workers: int = 4, previous_run_stopped: bool = False, reuse_run: str = "",
+                     gates: bool = True) -> dict:
     import os
 
     from maatik_engine import rules_experiment as rx
@@ -1331,8 +1332,14 @@ def rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_
     test_pages = [int(x) for x in test.split(",") if x.strip()]
     if not SLUG_RE.match(slug) or not learn_pages or not test_pages or set(learn_pages) & set(test_pages):
         raise ValueError("bad slug or pages")
-    if effort not in ("low", "medium", "high") or not 0 < max_usd <= 10 or not 1 <= workers <= 8:
+    efforts = tuple(e.strip() for e in effort.split(",") if e.strip())
+    if not efforts or set(efforts) - {"low", "medium", "high"} or not 0 < max_usd <= 10 or not 1 <= workers <= 8:
         raise ValueError("bad effort, cap or workers")
+    reuse = None
+    if reuse_run:
+        reuse = DATA / "experiments" / "proofread-compare" / reuse_run
+        if not reuse_run.startswith(f"{slug}-") or "/" in reuse_run or not (reuse / "report.json").exists():
+            raise ValueError("reuse_run is not a finished run of this manuscript")
     if not os.environ.get("ANTHROPIC_API_KEY"):
         raise ValueError("ANTHROPIC_API_KEY is missing in the test site's secrets")
     volume.reload()
@@ -1349,11 +1356,12 @@ def rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = root / f"{slug}-{stamp}"
     record = {"kind": "rules-experiment", "slug": slug, "learn": learn_pages, "test": test_pages, "effort": effort,
+              "reuse_run": reuse_run or None, "gates": gates,
               "out": str(out), "started_at": datetime.now(timezone.utc).isoformat()}
     _start_run(slug, record)
     try:
-        report = rx.run(_ms_dir(slug), hit[0], learn_pages, test_pages, out, effort=effort, max_usd=max_usd,
-                        workers=workers)
+        report = rx.run(_ms_dir(slug), hit[0], learn_pages, test_pages, out, efforts=efforts, max_usd=max_usd,
+                        workers=workers, reuse_from=reuse, gates_on=gates)
         record.update(status="ok", report=report)
     except Exception as e:  # noqa: BLE001
         record.update(status="failed", error=str(e)[:2000])
@@ -1368,10 +1376,11 @@ def rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_
 
 @app.local_entrypoint()
 def run_rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_usd: float = 5.0,
-                         workers: int = 4, previous_run_stopped: bool = False):
+                         workers: int = 4, previous_run_stopped: bool = False, reuse_run: str = "",
+                         gates: bool = True):
     """For the rules-experiment workflow: run it and print its report (numbers only)."""
-    print(json.dumps(rules_experiment.remote(slug, learn, test, effort, max_usd, workers, previous_run_stopped),
-                     ensure_ascii=False, indent=1))
+    print(json.dumps(rules_experiment.remote(slug, learn, test, effort, max_usd, workers, previous_run_stopped,
+                                             reuse_run, gates), ensure_ascii=False, indent=1))
 
 
 # Test site only, stage 2: training on lines Gemini proofread ("silver") against approved

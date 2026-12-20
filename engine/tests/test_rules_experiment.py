@@ -40,25 +40,21 @@ def _ms(tmp_path):
     return ms
 
 
-def test_run_keeps_a_and_b_apart_and_holds_doubts(tmp_path, monkeypatch):
-    ms = _ms(tmp_path)
-
+def _fakes(monkeypatch, calls):
     def fake_read(model, altos, work, threads):
+        work.mkdir(parents=True, exist_ok=True)
         rows = []
         for a in altos:
             for l in pj.from_alto(a.read_text(encoding="utf-8"))["lines"]:
                 rows.append((a.stem, l["id"], l["text"], l["text"].replace("שלום", "שלומ")))
         return rows
 
-    prompts = []
-
     def fake_ask(client, img, band, *, effort=None, prompt=None, schema=None, raw_out=None):
-        prompts.append((effort, prompt is not None, schema is not None))
+        calls.append((effort, prompt is not None))
         fixes = []
         for i, l in enumerate(band):
             if "שלומ" in (l.get("text") or ""):
-                raw = {"line": i + 1, "from": "שלומ", "to": "שלום", "kind": "final", "why": "", "doubt": bool(prompt)}
-                fixes.append(raw)
+                fixes.append({"line": i + 1, "from": "שלומ", "to": "שלום", "kind": "final", "why": "", "doubt": bool(prompt)})
             if 'ב"ה' in (l.get("text") or "") and not prompt:
                 fixes.append({"line": i + 1, "from": 'ב"ה', "to": "בה", "kind": "quotes", "why": ""})
         if raw_out is not None:
@@ -67,21 +63,48 @@ def test_run_keeps_a_and_b_apart_and_holds_doubts(tmp_path, monkeypatch):
 
     monkeypatch.setattr(rx, "read_lines", fake_read)
     monkeypatch.setattr(rx.review, "ask_band", fake_ask)
+    monkeypatch.setattr(rx, "engine_scorer", lambda model, altos: (None, "no kraken here"))
     monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=lambda **k: object()))
+
+
+def test_run_keeps_a_and_b_apart_and_holds_doubts(tmp_path, monkeypatch):
+    ms = _ms(tmp_path)
+    calls = []
+    _fakes(monkeypatch, calls)
     out = tmp_path / "run"
-    rep = rx.run(ms, tmp_path / "model.mlmodel", [1], [2], out, effort="low", max_usd=5.0, workers=1)
-    assert all(e == "low" for e, _, _ in prompts)
+    rep = rx.run(ms, tmp_path / "model.mlmodel", [1], [2], out, efforts=("low",), max_usd=5.0, workers=1)
     a = json.loads((out / "fixes-general-claude.json").read_text(encoding="utf-8"))
-    b = json.loads((out / "fixes-general-claude_rules.json").read_text(encoding="utf-8"))
+    b = json.loads((out / "fixes-general-claude_rules_low.json").read_text(encoding="utf-8"))
     assert {f["verdict"] for f in a} == {"right", "harmful"}
     assert b == []  # B's only correction was doubtful: held apart, not taken
-    doubts = json.loads((out / "doubts-general-claude_rules.json").read_text(encoding="utf-8"))
-    assert [d["verdict"] for d in doubts] == ["right"]
+    doubts = json.loads((out / "doubts-general-claude_rules_low.json").read_text(encoding="utf-8"))
+    assert [(d["verdict"], d["gate"]) for d in doubts] == [("right", "ai_doubt")]
     pkg = json.loads((out / "package.json").read_text(encoding="utf-8"))
     assert pkg["own_mistakes"] and pkg["own_mistakes"][0]["from"] == 'ב"ה'
-    assert rep["readings"]["general"]["proofreaders"]["claude_rules"]["fixes"] == 0
-    assert rep["doubts"]["right"] == 1
+    pr = rep["readings"]["general"]["proofreaders"]
+    assert pr["claude_rules_low"]["fixes"] == 0 and pr["claude_rules_low"]["doubts"]["ai_doubt"]["right"] == 1
+    assert rep["gates"]["engine_score_error"] == "no kraken here" and rep["gates"]["engine_score_over"] is None
+    assert "Check word boundaries first" in (out / "package.txt").read_text(encoding="utf-8")
     assert (out / "work" / "in" / "0002.xml").exists()
+    assert not (out / "fixes-general-claude.A.json").exists()
+
+
+def test_reuse_pays_only_for_b(tmp_path, monkeypatch):
+    ms = _ms(tmp_path)
+    calls = []
+    _fakes(monkeypatch, calls)
+    first = tmp_path / "first"
+    rx.run(ms, tmp_path / "m", [1], [2], first, efforts=("low",), workers=1)
+    calls.clear()
+    second = tmp_path / "second"
+    rep = rx.run(ms, tmp_path / "m", [1], [2], second, efforts=("low", "medium", "high"), workers=1, reuse_from=first)
+    assert all(with_prompt for _, with_prompt in calls)          # no learning pass, no run A
+    assert sorted({e for e, _ in calls}) == ["high", "low", "medium"]
+    assert rep["reused_from"] == "first" and rep["same_reading_as_reused"]
+    assert json.loads((second / "fixes-general-claude.json").read_text(encoding="utf-8")) == \
+        json.loads((first / "fixes-general-claude.json").read_text(encoding="utf-8"))
+    for e in ("low", "medium", "high"):
+        assert (second / f"doubts-general-claude_rules_{e}.json").exists()
 
 
 def test_experiment_page_shows_both_runs(tmp_path, monkeypatch):
@@ -92,5 +115,7 @@ def test_experiment_page_shows_both_runs(tmp_path, monkeypatch):
     root.mkdir()
     (tmp_path / "run").rename(root / "ms-x-20261220T200000Z")
     v = ev.view("ms-x", "general", root, tmp_path / "silver")
-    assert set(v["runs"]) == {"claude", "claude_rules"}
-    assert v["runs"]["claude_rules"]["model"] == "claude-opus-5-5, חשיבה low"
+    assert set(v["runs"]) == {"claude", "claude_rules_low"}
+    assert v["runs"]["claude_rules_low"]["label"] == "Claude עם כללים, חשיבה low"
+    line = next(l for l in v["lines"] if l["ai"]["claude_rules_low"]["doubts"])
+    assert line["ai"]["claude_rules_low"]["doubts"][0]["gate"] == "ai_doubt"

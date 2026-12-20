@@ -15,7 +15,7 @@ from . import pagejson as pj
 from .calibrate import _texts_by_line_id
 from .metrics import score
 
-PROOFREADERS = ("gemini", "claude", "claude_rules")
+PROOFREADERS = ("gemini", "claude", "claude_rules")  # this order first, then any other
 SETS = {
     "base": "קריאה של מודל הבסיס, עמודי הבדיקה",
     "general": "קריאה של המודל הכללי, עמודי הבדיקה",
@@ -117,6 +117,7 @@ def view(slug: str, set_key: str, compare_root: Path, silver_root: Path) -> dict
         raise ValueError("unknown set")
     runs: dict[str, dict] = {}
     fixes_by: dict[str, dict[str, list]] = {}
+    doubts_by: dict[str, dict[str, list]] = {}
     if set_key == "silver":
         d = silver_run(silver_root, slug)
         if not d:
@@ -139,15 +140,18 @@ def view(slug: str, set_key: str, compare_root: Path, silver_root: Path) -> dict
         chosen = compare_runs(compare_root, slug)
         work = read_dir = None
         raw = None
-        for pname in PROOFREADERS:
+        found = [p for r, p in chosen if r == set_key]
+        order = [p for p in PROOFREADERS if p in found] + sorted(p for p in found if p not in PROOFREADERS)
+        for pname in order:
             d = chosen.get((set_key, pname))
-            if not d:
-                continue
             report = _load(d / "report.json", {})
             res = report["readings"][set_key]["proofreaders"][pname]
             runs[pname] = {"run": d.name, "model": _model_label(report, pname), "after": res.get("after"),
                            "verdicts": res.get("verdicts"), "usd": res.get("usd"),
-                           "answered_lines": res.get("answered_lines")}
+                           "answered_lines": res.get("answered_lines"), "label": res.get("label"),
+                           "doubts": res.get("doubts"), "without_gates": res.get("without_gates")}
+            for f in _load(d / f"doubts-{set_key}-{pname}.json", []):
+                doubts_by.setdefault(pname, {}).setdefault(f["line_id"], []).append(f)
             raw = raw or report["readings"][set_key].get("raw")
             if work is None and (d / "work" / f"read-{set_key}").exists():
                 work, read_dir = d / "work", f"read-{set_key}"
@@ -159,7 +163,9 @@ def view(slug: str, set_key: str, compare_root: Path, silver_root: Path) -> dict
     lines, hyp = _lines(work, read_dir)
     for l in lines:
         l["engine"] = hyp.get(l["line_id"], "")
-        l["ai"] = {p: _ai(fixes_by[p].get(l["line_id"], []), l["engine"]) for p in runs}
+        l["ai"] = {p: {**_ai(fixes_by[p].get(l["line_id"], []), l["engine"]),
+                       "doubts": [{k: f.get(k) for k in ("from", "to", "kind", "why", "verdict", "gate")}
+                                  for f in doubts_by.get(p, {}).get(l["line_id"], [])]} for p in runs}
     if raw is None and lines:
         raw = score([(l["engine"], l["approved"]) for l in lines])
     return {"slug": slug, "set": set_key, "label": SETS[set_key], "raw": raw, "runs": runs,

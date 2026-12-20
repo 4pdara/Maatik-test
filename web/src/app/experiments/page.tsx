@@ -13,10 +13,15 @@ export const dynamic = "force-dynamic";
 type Verdict = "right" | "harmful" | "neutral" | "not_applied";
 interface Fix { from: string; to: string; kind: string | null; why: string | null; verdict: Verdict }
 interface Score { cer: number | null; wer: number | null; lines: number }
-interface Run { run: string; model: string | null; after: Score | null; verdicts: Partial<Record<Verdict, number>> | null; usd: number | null; answered_lines: number | null }
+type Counts = Partial<Record<Verdict, number>>;
+interface Run {
+  run: string; model: string | null; after: Score | null; verdicts: Counts | null; usd: number | null; answered_lines: number | null;
+  label?: string | null; doubts?: Record<string, Counts> | null; without_gates?: { after: Score; verdicts: Counts } | null;
+}
+interface Doubt extends Fix { gate: string }
 interface Line {
   page: number; line_id: string; order: number; box: [number, number, number, number]; page_size: [number, number];
-  approved: string; engine: string; ai: Record<string, { text: string; fixes: Fix[] }>;
+  approved: string; engine: string; ai: Record<string, { text: string; fixes: Fix[]; doubts?: Doubt[] }>;
 }
 interface View {
   slug?: string; name?: string | null; set?: string; label?: string; slugs: string[]; sets: Record<string, string>;
@@ -27,7 +32,16 @@ const SET_ORDER = ["base", "general", "silver"] as const;
 const SET_SHORT: Record<string, string> = { base: "מודל הבסיס", general: "המודל הכללי", silver: "עמודי הכסף" };
 const SHOWS = { all: "כל השורות", fixed: "שורות עם תיקון", harmful: "תיקון שקלקל", differ: "לא זהה לאישור" } as const;
 type Show = keyof typeof SHOWS;
-const AI_ORDER = ["gemini", "claude", "claude_rules"];
+/** Why a correction was held as a doubt and not taken (engine/maatik_engine/fix_gates.py). */
+const GATE: Record<string, string> = {
+  ai_doubt: "המודל עצמו סימן ספק",
+  big_change: "שינוי של יותר מחצי האותיות",
+  number: "מספר או מראה מקום",
+  dictionary: "מילה מהטקסט שאישרת הופכת למילה שאינה בו",
+  kind_off: "סוג תיקון שנכשל בעמודי הלימוד",
+  engine_sure: "המנוע בטוח במילה",
+  engine_score: "המנוע מוצא שהתיקון לא מתאים לתמונה",
+};
 const VERDICT: Record<Verdict, { label: string; cls: string }> = {
   right: { label: "נכון", cls: "chip chip-ok" },
   harmful: { label: "קלקל", cls: "chip xp-bad" },
@@ -35,8 +49,10 @@ const VERDICT: Record<Verdict, { label: string; cls: string }> = {
   not_applied: { label: "לא נמצא בשורה", cls: "chip" },
 };
 
-const aiName = (p: string, model?: string | null) =>
-  p === "claude_rules" ? "Claude עם כללים" : p === "claude" ? "Claude" : model && model.includes("neon") ? "Neon" : "Gemini";
+const aiName = (p: string, r?: Run) =>
+  r?.label ? r.label : p === "claude_rules" ? "Claude עם כללים" : p.startsWith("claude") ? "Claude" : r?.model && r.model.includes("neon") ? "Neon" : "Gemini";
+const sum = (c?: Record<string, Counts> | null, v: Verdict = "right") =>
+  Object.values(c ?? {}).reduce((n, x) => n + (x[v] ?? 0), 0);
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${((1 - v) * 100).toFixed(1)}%`);
 const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
 
@@ -87,7 +103,7 @@ export default async function Experiments({ searchParams }: { searchParams: Prom
 
   const slug = data?.slug ?? "";
   const runs = data?.runs ?? {};
-  const ais = AI_ORDER.filter((p) => runs[p]);
+  const ais = Object.keys(runs);
   const all = data?.lines ?? [];
   const keep = (l: Line) => {
     if (pageFilter && l.page !== pageFilter) return false;
@@ -133,22 +149,23 @@ export default async function Experiments({ searchParams }: { searchParams: Prom
               <div className="overflow-x-auto">
                 <table className="rv-table num w-full min-w-[640px] border-collapse text-[16px]">
                   <thead>
-                    <tr>{["", "אותיות נכונות", "מילים נכונות", "תיקונים נכונים", "תיקונים שקלקלו", "בלי השפעה", "עלות", "מודל"].map((h) => <th key={h}>{h}</th>)}</tr>
+                    <tr>{["", "אותיות נכונות", "מילים נכונות", "תיקונים נכונים", "תיקונים שקלקלו", "בלי השפעה", "ספקות: נכונים / מקלקלים", "עלות", "מודל"].map((h) => <th key={h}>{h}</th>)}</tr>
                   </thead>
                   <tbody>
                     <tr>
                       <td className="font-medium">המנוע לבד</td><td>{pct(data.raw?.cer)}</td><td>{pct(data.raw?.wer)}</td>
-                      <td colSpan={5} className="text-muted">{data.raw?.lines ?? all.length} שורות מאושרות</td>
+                      <td colSpan={6} className="text-muted">{data.raw?.lines ?? all.length} שורות מאושרות</td>
                     </tr>
                     {ais.map((p) => {
                       const r = runs[p];
                       return (
                         <tr key={p}>
-                          <td className="font-medium">אחרי {aiName(p, r.model)}</td>
+                          <td className="font-medium">אחרי {aiName(p, r)}</td>
                           <td>{pct(r.after?.cer)}</td><td>{pct(r.after?.wer)}</td>
                           <td>{r.verdicts?.right ?? 0}</td>
                           <td className={(r.verdicts?.harmful ?? 0) > 0 ? "text-danger" : ""}>{r.verdicts?.harmful ?? 0}</td>
                           <td>{r.verdicts?.neutral ?? 0}</td>
+                          <td>{r.doubts ? `${sum(r.doubts, "right")} / ${sum(r.doubts, "harmful")}` : "—"}</td>
                           <td>{r.usd != null ? `${r.usd.toFixed(2)}$` : "—"}</td>
                           <td className="text-[14px] text-muted" dir="ltr">{r.model ?? "—"}</td>
                         </tr>
@@ -187,7 +204,7 @@ export default async function Experiments({ searchParams }: { searchParams: Prom
                     <b className="font-medium">עמוד {l.page}, שורה {l.order}</b>
                     {ais.map((p) => {
                       const ok = same(l.ai[p]?.text ?? l.engine, l.approved);
-                      return <span key={p} className={ok ? "chip chip-ok" : "chip"}>{aiName(p, runs[p].model)}: {ok ? "זהה לאישור" : "שונה מהאישור"}</span>;
+                      return <span key={p} className={ok ? "chip chip-ok" : "chip"}>{aiName(p, runs[p])}: {ok ? "זהה לאישור" : "שונה מהאישור"}</span>;
                     })}
                   </div>
                   <LineImage slug={slug} l={l} />
@@ -197,10 +214,10 @@ export default async function Experiments({ searchParams }: { searchParams: Prom
                     <dt className="text-[15px] text-muted">מה שהמנוע קרא</dt>
                     <dd className="m-0 phone:mb-2"><Text t={l.engine} /></dd>
                     {ais.map((p) => {
-                      const a = l.ai[p] ?? { text: l.engine, fixes: [] };
+                      const a = l.ai[p] ?? { text: l.engine, fixes: [], doubts: [] };
                       return (
                         <div key={p} className="contents">
-                          <dt className="text-[15px] text-muted">אחרי {aiName(p, runs[p].model)}</dt>
+                          <dt className="text-[15px] text-muted">אחרי {aiName(p, runs[p])}</dt>
                           <dd className="m-0 grid gap-1.5 phone:mb-2">
                             {a.fixes.length === 0 ? <span className="text-[15px] text-muted">לא תיקן כלום בשורה</span> : <Text t={a.text} />}
                             {a.fixes.length > 0 && (
@@ -212,6 +229,20 @@ export default async function Experiments({ searchParams }: { searchParams: Prom
                                       <span className="xp-from">{f.from || "(ריק)"}</span>{" ← "}<span className="xp-to">{f.to || "(ריק)"}</span>
                                     </span>
                                     {f.why && <span className="text-[14px] text-muted">{f.why}</span>}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            {(a.doubts?.length ?? 0) > 0 && (
+                              <ul className="m-0 grid list-none gap-1 p-0" aria-label="ספקות שלא נלקחו">
+                                {a.doubts!.map((f, i) => (
+                                  <li key={i} className="flex flex-wrap items-baseline gap-x-2 text-[15px] text-muted">
+                                    <span className="chip chip-test">ספק</span>
+                                    <span className="font-text" dir="rtl">
+                                      <span className="xp-from">{f.from || "(ריק)"}</span>{" ← "}<span className="xp-to">{f.to || "(ריק)"}</span>
+                                    </span>
+                                    <span>{GATE[f.gate] ?? f.gate}</span>
+                                    <span className={VERDICT[f.verdict]?.cls ?? "chip"}>אילו נלקח: {VERDICT[f.verdict]?.label ?? f.verdict}</span>
                                   </li>
                                 ))}
                               </ul>
