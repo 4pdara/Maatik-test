@@ -21,3 +21,29 @@ jobs:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
         run: modal app list
+      - name: Proofreading experiment page data (numbers only, the log is public)
+        env:
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, hmac, json, os, urllib.request
+          tok = hmac.new(os.environ["MODAL_TOKEN_SECRET"].encode(), b"maatik-test-engine-api-v1", hashlib.sha256).hexdigest()
+          base = "https://pdara-maatik-test--maatik-test-engine-api.us-east.modal.run"
+          for s in ("base", "general", "silver"):
+              req = urllib.request.Request(f"{base}/v1/experiments/proofread?set={s}", headers={"Authorization": f"Bearer {tok}"})
+              try:
+                  d = json.load(urllib.request.urlopen(req, timeout=120))
+              except Exception as e:
+                  print(s, "error", type(e).__name__, getattr(e, "code", ""))
+                  continue
+              lines = d.get("lines", [])
+              boxes_ok = sum(1 for l in lines if 0 <= l["box"][0] < l["box"][2] <= l["page_size"][0] and 0 <= l["box"][1] < l["box"][3] <= l["page_size"][1])
+              print(s, "slugs", len(d.get("slugs", [])), "lines", len(lines), "pages", d.get("pages"), "boxes_ok", boxes_ok,
+                    "engine_empty", sum(1 for l in lines if not l["engine"]))
+              for p, r in (d.get("runs") or {}).items():
+                  fixes = [f for l in lines for f in l["ai"][p]["fixes"]]
+                  print("  ", p, r["run"][-16:], "answered", r["answered_lines"], "verdicts", r["verdicts"],
+                        "fixes_in_lines", len(fixes), "after_cer", (r.get("after") or {}).get("cer"))
+          PY
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 https://pdara-maatik-test--maatik-test-web.us-east.modal.run/experiments || echo fail)
+          echo "web /experiments -> $code"
