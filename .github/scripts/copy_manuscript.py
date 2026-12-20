@@ -1,6 +1,8 @@
-"""Copy one manuscript (Birdugo) from production into the test site, read-only on production.
+"""Copy one manuscript from production into the test site, read-only on production.
 
-Approved by the owner on 19.12.2026 ("תעתיק מהאתר הראשי"). Production (volume maatik-data,
+Approved by the owner: Birdugo on 19.12.2026 ("תעתיק מהאתר הראשי"), ליקוטי הלכות
+(ms-20261215-73cc) on 20.12.2026 ("תבנה", to the offer that named this copy). With a slug given,
+that manuscript is copied; without one, the Birdugo match. Production (volume maatik-data,
 workspace default environment) is only read with `modal volume get` and `ls`. Written to
 maatik-test-data in the maatik-test environment.
 
@@ -58,8 +60,8 @@ def main() -> None:
             matches.append(slug)
     wanted = os.environ.get("SLUG", "").strip()
     if wanted:
-        if wanted not in matches:
-            sys.exit(f"{wanted} is not one of the Birdugo matches: {matches}")
+        if wanted not in slugs:
+            sys.exit(f"{wanted} is not a manuscript in production")
         matches = [wanted]
     if len(matches) != 1:
         for slug in matches:
@@ -84,7 +86,7 @@ def main() -> None:
     m = read_json(must(prod("get", f"manuscripts/{slug}/manuscript.json", "-"), "Reading manuscript.json"))
     for k in DROP_KEYS:
         m.pop(k, None)
-    m["copied_from"] = "maatik-data (read-only copy, 19.12.2026)"
+    m["copied_from"] = "maatik-data (read-only copy)"
 
     # The destination must exist as a folder, or modal writes every file to the same path
     pages = work / "download"
