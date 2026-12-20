@@ -196,11 +196,20 @@ def test_manuscript_ai_review_estimate_and_batch(client, monkeypatch):
         l["status"] = "approved"
     p2_path.write_text(json.dumps(p2, ensure_ascii=False), encoding="utf-8")
 
-    # Log a prior review run so the estimate computes a real per-page USD average.
+    # An old Claude review is not the current model: the estimate falls back to the experiment.
     from maatik_engine import runlog
     runlog.write(M.ASSISTANT_USAGE, {
         "at": "2026-12-16T10:00:00+00:00", "kind": "review", "slug": slug, "page": 1,
-        "usd": 0.15, "seconds": 30.0, "model": "claude-opus-5-5", "error": None,
+        "usd": 0.90, "seconds": 30.0, "model": "claude-opus-5-5", "error": None,
+    })
+    old = client.get(f"/v1/manuscripts/{slug}/review/estimate?scope=unreviewed", headers={"x-maatik-user": "owner"}).json()
+    assert old["basis"] == "experiment" and old["usd_per_page"] == M.REVIEW_EXPERIMENT_USD_PER_PAGE
+    assert old["based_on_pages"] == 0 and old["minutes"] is None
+
+    # A review with the current model gives a real per-page USD average.
+    runlog.write(M.ASSISTANT_USAGE, {
+        "at": "2026-12-16T10:00:00+00:00", "kind": "review", "slug": slug, "page": 1,
+        "usd": 0.15, "seconds": 30.0, "model": M.REVIEW_MODEL, "error": None,
     })
 
     # Editor (non-admin) is refused on whole-manuscript costly review endpoints.

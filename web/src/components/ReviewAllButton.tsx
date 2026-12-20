@@ -14,7 +14,7 @@ const money = (usd: number) => (usd < 0.01 ? "פחות מסנט" : usd < 1 ? `${
 
 /** "AI review on all pages" button for the manuscript main page (admin only).
  *  Always opens a confirmation dialog first with a real cost estimate from past logged runs and
- *  monthly Claude cap status — never starts running without explicit confirmation. While running,
+ *  monthly AI review cap status — never starts running without explicit confirmation. While running,
  *  tracks live progress in the background with a status dot on the button (like TrainButton).
  *  Nothing goes into any page by itself: every suggestion waits for approval inside the editor. */
 export function ReviewAllButton({ slug }: { slug: string }) {
@@ -102,7 +102,7 @@ export function ReviewAllButton({ slug }: { slug: string }) {
   return (
     <>
       <button type="button" className="btn relative" onClick={openModal}
-              title="בדיקת AI עם Claude על כל העמודים של כתב היד (מציג הערכת עלות ומבקש אישור לפני הפעלה)">
+              title="בדיקת AI (Neon) על כל העמודים של כתב היד (מציג הערכת עלות ומבקש אישור לפני הפעלה)">
         <ScanSearch {...ICON} /> בדיקת AI לכל העמודים
         {running && <span className="train-dot train-dot-running" aria-label="בדיקת AI רצה ברקע" />}
         {!running && !seenDone && batch?.status === "done" && <span className="train-dot train-dot-done" aria-label="בדיקת AI הסתיימה" />}
@@ -112,7 +112,7 @@ export function ReviewAllButton({ slug }: { slug: string }) {
       {open && (
         <Modal title="בדיקת AI לכל העמודים" wide onClose={() => setOpen(false)}>
           <p className="m-0 text-[15px] text-muted">
-            Claude בודק כל עמוד מול הסריקה ושומר את ההצעות בתוך כל עמוד.{" "}
+            ה-AI (Neon) בודק כל עמוד מול הסריקה ושומר את ההצעות בתוך כל עמוד.{" "}
             <b className="text-ink">שום תיקון לא נכנס לשורות לפני שמאשרים אותו בעורך</b> — גם לא תיקונים ברורים, ושום שורה לא מאושרת לבד.
           </p>
 
@@ -141,7 +141,7 @@ export function ReviewAllButton({ slug }: { slug: string }) {
                     <>
                       <b>הבדיקה האחרונה הסתיימה:</b> נבדקו <span className="num">{batch.done}</span> מתוך <span className="num">{batch.total}</span> עמודים,
                       נמצאו <span className="num">{batch.suggestions}</span> הצעות תיקון (מחכות לאישור בתוך כל עמוד), עלות <span className="num">{money(batch.usd)}</span>.
-                      {batch.stopped_cap && " הריצה נעצרה אוטומטית כי הגעת לתקרה החודשית של Claude."}
+                      {batch.stopped_cap && " הריצה נעצרה אוטומטית כי הגעת לתקרה החודשית של בדיקות ה-AI."}
                       {batch.failed.length > 0 && ` (${batch.failed.length} עמודים נכשלו: ${batch.failed.map((f) => f.page).join(", ")})`}
                     </>
                   ) : (
@@ -203,19 +203,20 @@ export function ReviewAllButton({ slug }: { slug: string }) {
                   ) : (
                     <p className="m-0">
                       ייבדקו <b className="num">{est.page_count}</b> עמודים (מודל <span dir="ltr">{est.model}</span>, חשיבה <span dir="ltr">{est.effort}</span>).{" "}
-                      לפי <span className="num">{est.based_on_pages}</span> עמודים שנבדקו עד היום{est.basis === "this manuscript" ? " בכתב היד הזה" : ""}:{" "}
+                      {est.basis === "experiment"
+                        ? <>עוד לא נבדקו עמודים באתר עם המודל הזה. לפי ניסוי הכללים (Neon, ליקוטי הלכות, 5 עמודים):{" "}</>
+                        : <>לפי <span className="num">{est.based_on_pages}</span> עמודים שנבדקו עד היום{est.basis === "this manuscript" ? " בכתב היד הזה" : ""}:{" "}</>}
                       בערך <b className="num">{money(est.usd_per_page)}</b> לעמוד, סך הכול בערך <b className="num">{money(est.usd)}</b>
                       {est.minutes != null && est.minutes >= 0.5 ? <> (כ-<span className="num">{Math.max(1, Math.round(est.minutes))}</span> דקות)</> : null}.
                     </p>
                   )}
                   <p className="m-0 text-[13.5px] text-muted">
-                    תקציב Claude החודש: נוצלו <span className="num">{est.month_usd.toFixed(2)}$</span> מתוך <span className="num">{est.cap_usd.toFixed(0)}$</span>{" "}
+                    תקציב בדיקות ה-AI החודש: נוצלו <span className="num">{est.month_usd.toFixed(2)}$</span> מתוך <span className="num">{est.cap_usd.toFixed(0)}$</span>{" "}
                     (נותרו <span className="num">{est.remaining_usd.toFixed(2)}$</span>).
-                    {est.effort === "high" && " שים לב: אם ההרצות הקודמות רצו בחשיבה בינונית (medium), ריצה ב-high עשויה לעלות יותר מההערכה."}
                   </p>
                   {capHit && (
                     <p className="alert alert-danger m-0 flex items-center gap-2 text-[14px]">
-                      <AlertTriangle {...ICON} /> הגעת לתקרה החודשית של Claude ({est.cap_usd.toFixed(0)}$). לא ניתן להפעיל בדיקה חדשה עד תחילת החודש הבא.
+                      <AlertTriangle {...ICON} /> הגעת לתקרה החודשית של בדיקות ה-AI ({est.cap_usd.toFixed(0)}$). לא ניתן להפעיל בדיקה חדשה עד תחילת החודש הבא.
                     </p>
                   )}
                   {!capHit && (est.over_cap || (est.usd != null && est.usd > 2)) && (

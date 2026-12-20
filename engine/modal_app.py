@@ -1792,6 +1792,8 @@ def _review_dir(slug: str) -> Path:
 
 
 REVIEW_MODEL = "gemini-4-neon (חשיבה low) + כללים ורשימות"
+# measured: rules experiment, Neon low, ליקוטי הלכות pages 17-21, 1.71$ for 5 pages (20.12.2026)
+REVIEW_EXPERIMENT_USD_PER_PAGE = 0.34
 
 
 def _page_scorer(slug: str, pg: dict, work: Path):
@@ -3899,9 +3901,10 @@ def api():
         }
 
     def _review_estimate(slug: str, scope: str = "unreviewed") -> dict:
-        """Real cost and time estimate for manuscript-wide AI review, from logged Claude review runs."""
+        """Real cost and time estimate for manuscript-wide AI review, from logged review runs of the
+        current review model only (older Claude reviews cost differently). With none logged yet, the
+        Neon low rules experiment's measured cost per page (REVIEW_EXPERIMENT_USD_PER_PAGE)."""
         from maatik_engine import assistant as asst
-        from maatik_engine import review as rv
         from maatik_engine import runlog
 
         if scope not in ("unreviewed", "unapproved", "all"):
@@ -3909,12 +3912,17 @@ def api():
         groups = _review_scope_pages(slug)
         target = groups[scope]
         rows = [r for r in runlog.read(ASSISTANT_USAGE)
-                if r.get("kind") == "review" and not r.get("error") and float(r.get("usd") or 0) > 0]
+                if r.get("kind") == "review" and r.get("model") == REVIEW_MODEL
+                and not r.get("error") and float(r.get("usd") or 0) > 0]
         own = [r for r in rows if r.get("slug") == slug]
         sample, basis = (own, "this manuscript") if own else (rows, "all manuscripts") if rows else ([], None)
-        usd_per_page = round(sum(float(r["usd"]) for r in sample) / len(sample), 4) if sample else None
-        sec_vals = [float(r["seconds"]) for r in sample if float(r.get("seconds") or 0) > 0]
-        sec_per_page = round(sum(sec_vals) / len(sec_vals), 1) if sec_vals else None
+        if sample:
+            usd_per_page = round(sum(float(r["usd"]) for r in sample) / len(sample), 4)
+            sec_vals = [float(r["seconds"]) for r in sample if float(r.get("seconds") or 0) > 0]
+            sec_per_page = round(sum(sec_vals) / len(sec_vals), 1) if sec_vals else None
+        else:
+            # no time from the experiment: it ran in bands, not page by page as the site does
+            usd_per_page, sec_per_page, basis = REVIEW_EXPERIMENT_USD_PER_PAGE, None, "experiment"
         month_usd = asst.month_spent(ASSISTANT_USAGE)
         remaining_usd = round(max(0.0, asst.CAP_USD - month_usd), 4)
         est_usd = round(usd_per_page * len(target), 2) if usd_per_page is not None else None
