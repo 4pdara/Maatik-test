@@ -35,6 +35,7 @@ from .calibrate import _write_alto, load_json, read_lines
 from .metrics import edit_distance, normalize, score
 
 _LOCK = threading.Lock()
+NO_CREDIT = {"hit": False}  # set on the first HTTP 402: no more requests are sent
 RAW: list[dict] = []  # Gemini's whole replies, kept for diagnosis (written next to the report)
 
 
@@ -128,6 +129,8 @@ def _gemini_texts(o, out: list) -> list:
 
 def ask_gemini(img_path: Path, band: list[dict]) -> tuple[list[dict], dict, str | None]:
     """The same request as review.ask_band, sent to Gemini: (corrections, use, error)."""
+    if NO_CREDIT["hit"]:
+        return [], {}, "Gemini HTTP 402: skipped, no credit"
     text = "\n".join(f"{k + 1}: {l.get('text') or ''}" for k, l in enumerate(band))
     body = {"model": GEMINI["model"],
             "input": [{"type": "text", "text": review.PROMPT.format(n=len(band), lines=text)},
@@ -158,6 +161,8 @@ def ask_gemini(img_path: Path, band: list[dict]) -> tuple[list[dict], dict, str 
             return [], use, "Gemini returned no JSON"
         except urllib.error.HTTPError as e:
             err = f"Gemini HTTP {e.code}: {e.read()[:300].decode(errors='replace')}"
+            if e.code == 402:
+                NO_CREDIT["hit"] = True
             if e.code not in (429, 500, 502, 503, 504):
                 break  # 402 (no credit), 400, 403: retrying does not help
         except Exception as e:  # noqa: BLE001
@@ -212,6 +217,10 @@ def _proofread(pname, fn, rname, pages, hyp, ref, out_dir, workers, spent, max_u
     worst = worst_cost(pname)
     for i in range(0, len(jobs), workers):
         batch = jobs[i:i + workers]
+        if pname == "gemini" and NO_CREDIT["hit"]:
+            stopped = True
+            print("[gemini] stopped: the Gemini account has no credit (HTTP 402)", flush=True)
+            break
         with _LOCK:
             # reserve the worst case of the whole batch before sending it
             if spent["usd"] + worst * len(batch) > max_usd:
