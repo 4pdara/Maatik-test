@@ -35,6 +35,21 @@ from .calibrate import _write_alto, load_json, read_lines
 from .metrics import edit_distance, normalize, score
 
 _LOCK = threading.Lock()
+RAW: list[dict] = []  # Gemini's whole replies, kept for diagnosis (written next to the report)
+
+
+def _shape(o, depth=0):
+    """The structure of a reply without its text: keys, types, string lengths."""
+    if depth > 6:
+        return "..."
+    if isinstance(o, dict):
+        return {k: _shape(v, depth + 1) for k, v in o.items()}
+    if isinstance(o, list):
+        return [_shape(v, depth + 1) for v in o[:12]]
+    if isinstance(o, str):
+        st = o.strip()
+        return f"str[{len(o)}] json-like={st[:1] == '{' and st[-1:] == '}'}" if len(o) > 40 else o
+    return o
 
 GEMINI = {"url": "https://generativelanguage.googleapis.com/v1beta/interactions", "api_revision": "2026-05-20",
           "model": "gemini-3.8-flash", "thinking_level": os.environ.get("GEMINI_THINKING", "medium"), "resolution": "high",
@@ -123,6 +138,9 @@ def ask_gemini(img_path: Path, band: list[dict]) -> tuple[list[dict], dict, str 
         try:
             with urllib.request.urlopen(req, timeout=240) as r:
                 reply = json.loads(r.read())
+            with _LOCK:
+                RAW.append(reply)
+            print("[gemini reply shape]", json.dumps(_shape(reply), ensure_ascii=False)[:4000], flush=True)
             tin, tout = _gemini_tokens(reply)
             use = {"input_tokens": tin, "output_tokens": tout,
                    "usd": round(tin / 1e6 * GEMINI["usd_per_mtok_in"] + tout / 1e6 * GEMINI["usd_per_mtok_out"], 5)}
@@ -225,6 +243,10 @@ def _proofread(pname, fn, rname, pages, hyp, ref, out_dir, workers, spent, max_u
     # what taking only the clear corrections (spaces and quote marks) would give
     only_clear = {lid: apply_fixes(hyp[lid], ref[lid], [f for f in fixes_by_line.get(lid, []) if f["mechanical"]])[0]
                   for lid in ref}
+    if pname == "gemini" and RAW:
+        with _LOCK:
+            (out_dir / f"raw-{rname}-gemini.json").write_text(json.dumps(RAW, ensure_ascii=False, indent=1), encoding="utf-8")
+            RAW.clear()
     (out_dir / f"fixes-{rname}-{pname}.json").write_text(json.dumps(judged, ensure_ascii=False, indent=1), encoding="utf-8")
     cov = [l for l in ref if l in covered]
     return {"after": score([(corrected[l], ref[l]) for l in ref]),
