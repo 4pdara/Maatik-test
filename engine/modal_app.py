@@ -1316,6 +1316,64 @@ def run_proofread_compare(slug: str, readers: str = "base,general", proofreaders
     print(json.dumps(record, ensure_ascii=False, indent=1))
 
 
+# Test site only: does a rules package help the AI proofreader? (maatik_engine/rules_experiment.py,
+# the owner, 20.12.2026). Claude only; the run is written in the proofread-compare layout.
+@app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=2 * 3600,
+              retries=0, secrets=[modal.Secret.from_name(ASSISTANT_SECRET_NAME)])
+def rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_usd: float = 5.0,
+                     workers: int = 4, previous_run_stopped: bool = False) -> dict:
+    import os
+
+    from maatik_engine import rules_experiment as rx
+    from maatik_engine import shared
+
+    learn_pages = [int(x) for x in learn.split(",") if x.strip()]
+    test_pages = [int(x) for x in test.split(",") if x.strip()]
+    if not SLUG_RE.match(slug) or not learn_pages or not test_pages or set(learn_pages) & set(test_pages):
+        raise ValueError("bad slug or pages")
+    if effort not in ("low", "medium", "high") or not 0 < max_usd <= 10 or not 1 <= workers <= 8:
+        raise ValueError("bad effort, cap or workers")
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        raise ValueError("ANTHROPIC_API_KEY is missing in the test site's secrets")
+    volume.reload()
+    hit = shared.active_weights(SHARED, "general")
+    if not hit:
+        raise ValueError("no active general model in the test site")
+    root = DATA / "experiments" / "proofread-compare"
+    for d in root.glob(f"{slug}-*"):
+        if previous_run_stopped:
+            break
+        if not (d / "report.json").exists() and time.time() - d.stat().st_mtime < 3 * 3600:
+            raise RuntimeError(f"an unfinished run of {slug} started less than 3 hours ago ({d.name}); not starting again")
+    t0 = time.monotonic()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    out = root / f"{slug}-{stamp}"
+    record = {"kind": "rules-experiment", "slug": slug, "learn": learn_pages, "test": test_pages, "effort": effort,
+              "out": str(out), "started_at": datetime.now(timezone.utc).isoformat()}
+    _start_run(slug, record)
+    try:
+        report = rx.run(_ms_dir(slug), hit[0], learn_pages, test_pages, out, effort=effort, max_usd=max_usd,
+                        workers=workers)
+        record.update(status="ok", report=report)
+    except Exception as e:  # noqa: BLE001
+        record.update(status="failed", error=str(e)[:2000])
+        raise
+    finally:
+        seconds = round(time.monotonic() - t0, 2)
+        record.update(seconds=seconds, estimated_usd=_estimate_usd(seconds, 4.0, 8192))
+        _log_run(slug, record)
+        volume.commit()
+    return record
+
+
+@app.local_entrypoint()
+def run_rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_usd: float = 5.0,
+                         workers: int = 4, previous_run_stopped: bool = False):
+    """For the rules-experiment workflow: run it and print its report (numbers only)."""
+    print(json.dumps(rules_experiment.remote(slug, learn, test, effort, max_usd, workers, previous_run_stopped),
+                     ensure_ascii=False, indent=1))
+
+
 # Test site only, stage 2: training on lines Gemini proofread ("silver") against approved
 # lines ("gold") (maatik_engine/silver_train.py).
 SILVER_ROOT = DATA / "experiments" / "silver-train"

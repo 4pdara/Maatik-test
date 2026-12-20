@@ -27,7 +27,7 @@ const SET_ORDER = ["base", "general", "silver"] as const;
 const SET_SHORT: Record<string, string> = { base: "מודל הבסיס", general: "המודל הכללי", silver: "עמודי הכסף" };
 const SHOWS = { all: "כל השורות", fixed: "שורות עם תיקון", harmful: "תיקון שקלקל", differ: "לא זהה לאישור" } as const;
 type Show = keyof typeof SHOWS;
-const AI_ORDER = ["gemini", "claude"];
+const AI_ORDER = ["gemini", "claude", "claude_rules"];
 const VERDICT: Record<Verdict, { label: string; cls: string }> = {
   right: { label: "נכון", cls: "chip chip-ok" },
   harmful: { label: "קלקל", cls: "chip xp-bad" },
@@ -36,7 +36,7 @@ const VERDICT: Record<Verdict, { label: string; cls: string }> = {
 };
 
 const aiName = (p: string, model?: string | null) =>
-  p === "claude" ? "Claude" : model && model.includes("neon") ? "Neon" : "Gemini";
+  p === "claude_rules" ? "Claude עם כללים" : p === "claude" ? "Claude" : model && model.includes("neon") ? "Neon" : "Gemini";
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${((1 - v) * 100).toFixed(1)}%`);
 const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
 

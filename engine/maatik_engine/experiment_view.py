@@ -15,7 +15,7 @@ from . import pagejson as pj
 from .calibrate import _texts_by_line_id
 from .metrics import score
 
-PROOFREADERS = ("gemini", "claude")
+PROOFREADERS = ("gemini", "claude", "claude_rules")
 SETS = {
     "base": "קריאה של מודל הבסיס, עמודי הבדיקה",
     "general": "קריאה של המודל הכללי, עמודי הבדיקה",
@@ -42,7 +42,7 @@ def _slug_of(run_dir: Path) -> str:
 
 
 def _model_label(report: dict, pname: str) -> str | None:
-    if pname == "claude":
+    if pname.startswith("claude"):
         m, e = report.get("claude_model"), report.get("claude_effort")
         return f"{m}, חשיבה {e}" if m and e else m
     g = report.get("gemini") or {}

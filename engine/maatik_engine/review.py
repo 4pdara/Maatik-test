@@ -157,8 +157,12 @@ def clean_fixes(raw: list, band: list[dict]) -> list[dict]:
     return out
 
 
-def ask_band(client, img_path: Path, band: list[dict]) -> tuple[list[dict], dict, str | None]:
-    """(corrections, token use, error) for one band."""
+def ask_band(client, img_path: Path, band: list[dict], *, effort: str | None = None,
+             prompt: str | None = None, schema: dict | None = None,
+             raw_out: list | None = None) -> tuple[list[dict], dict, str | None]:
+    """(corrections, token use, error) for one band. The experiments of the test site may ask
+    with another effort, prompt or schema; the site's own check uses the defaults.
+    With raw_out, Claude's corrections as it wrote them are added to it (before cleaning)."""
     import base64
 
     import anthropic
@@ -169,12 +173,12 @@ def ask_band(client, img_path: Path, band: list[dict]) -> tuple[list[dict], dict
     try:
         r = client.beta.messages.create(
             model=MODEL, max_tokens=MAX_TOKENS,
-            output_config={"effort": EFFORT, "format": {"type": "json_schema", "schema": SCHEMA}},
+            output_config={"effort": effort or EFFORT, "format": {"type": "json_schema", "schema": schema or SCHEMA}},
             betas=["server-side-fallback-2026-07-01"], fallbacks="default",
             messages=[{"role": "user", "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                              "data": base64.standard_b64encode(band_jpeg(img_path, band)).decode()}},
-                {"type": "text", "text": PROMPT.format(n=len(band), lines=text)}]}])
+                {"type": "text", "text": (prompt or PROMPT).format(n=len(band), lines=text)}]}])
     except anthropic.AuthenticationError:
         return [], {}, "המפתח של Claude לא תקין."
     except anthropic.RateLimitError:
@@ -191,6 +195,8 @@ def ask_band(client, img_path: Path, band: list[dict]) -> tuple[list[dict], dict
         reply = json.loads(next((b.text for b in r.content if b.type == "text"), "") or "")
     except ValueError:
         return [], use, "התשובה של Claude נקטעה."
+    if raw_out is not None:
+        raw_out.append((band, reply.get("fixes") or []))
     return clean_fixes(reply.get("fixes"), band), use, None
 
 

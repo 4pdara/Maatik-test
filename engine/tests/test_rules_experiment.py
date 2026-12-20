@@ -1,0 +1,96 @@
+"""The rules package experiment: lists built from learning pages only, runs A and B kept apart."""
+
+import json
+import sys
+import types
+
+from maatik_engine import pagejson as pj
+from maatik_engine import review
+from maatik_engine import rules_experiment as rx
+from tests.test_pagejson import KRAKEN_ALTO
+
+
+def test_engine_mistakes_counts_letter_swaps_and_words():
+    m = rx.engine_mistakes([("דעיל אמר", "לעיל אמר"), ("כדעיל", "כלעיל"), ("דעיל", "לעיל")])
+    assert ["ד", "ל", 3] in m["letters"]
+    assert ["דעיל", "לעיל", 2] in m["words"]
+
+
+def test_glossary_and_package_text():
+    g = rx.glossary(['עכת"ד אמר ז"ל', 'עכת"ד אמר', "אמר"])
+    assert g["abbreviations"][0] == ['עכת"ד', 2]
+    assert ["אמר", 3] in g["words"]
+    text = rx.package_text({"letters": [["ד", "ל", 3]], "words": []}, g,
+                           [{"from": "א", "to": "ב", "approved": "א {x}"}])
+    assert "Rules for these manuscripts" in text and 'עכת"ד' in text and "you changed" in text
+    # braces in the package do not break the request's format()
+    prompt = review.PROMPT + "\n\n" + text.replace("{", "{{").replace("}", "}}")
+    assert "{x}" in prompt.format(n=1, lines="1: א")
+
+
+def _ms(tmp_path):
+    ms = tmp_path / "ms-x"
+    (ms / "pages").mkdir(parents=True)
+    for n in (1, 2):
+        p = pj.from_kraken_alto(KRAKEN_ALTO, f"{n:04d}.jpg", "general:v6")
+        for l, t in zip(p["lines"], ("שלום עליכם", 'ב"ה')):
+            l["text"], l["status"] = t, "approved"
+        (ms / "pages" / f"{n:04d}.json").write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
+        (ms / "pages" / f"{n:04d}.jpg").write_bytes(b"\xff\xd8")
+    return ms
+
+
+def test_run_keeps_a_and_b_apart_and_holds_doubts(tmp_path, monkeypatch):
+    ms = _ms(tmp_path)
+
+    def fake_read(model, altos, work, threads):
+        rows = []
+        for a in altos:
+            for l in pj.from_alto(a.read_text(encoding="utf-8"))["lines"]:
+                rows.append((a.stem, l["id"], l["text"], l["text"].replace("שלום", "שלומ")))
+        return rows
+
+    prompts = []
+
+    def fake_ask(client, img, band, *, effort=None, prompt=None, schema=None, raw_out=None):
+        prompts.append((effort, prompt is not None, schema is not None))
+        fixes = []
+        for i, l in enumerate(band):
+            if "שלומ" in (l.get("text") or ""):
+                raw = {"line": i + 1, "from": "שלומ", "to": "שלום", "kind": "final", "why": "", "doubt": bool(prompt)}
+                fixes.append(raw)
+            if 'ב"ה' in (l.get("text") or "") and not prompt:
+                fixes.append({"line": i + 1, "from": 'ב"ה', "to": "בה", "kind": "quotes", "why": ""})
+        if raw_out is not None:
+            raw_out.append((band, fixes))
+        return review.clean_fixes(fixes, band), {"input_tokens": 10, "output_tokens": 10, "usd": 0.01}, None
+
+    monkeypatch.setattr(rx, "read_lines", fake_read)
+    monkeypatch.setattr(rx.review, "ask_band", fake_ask)
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=lambda **k: object()))
+    out = tmp_path / "run"
+    rep = rx.run(ms, tmp_path / "model.mlmodel", [1], [2], out, effort="low", max_usd=5.0, workers=1)
+    assert all(e == "low" for e, _, _ in prompts)
+    a = json.loads((out / "fixes-general-claude.json").read_text(encoding="utf-8"))
+    b = json.loads((out / "fixes-general-claude_rules.json").read_text(encoding="utf-8"))
+    assert {f["verdict"] for f in a} == {"right", "harmful"}
+    assert b == []  # B's only correction was doubtful: held apart, not taken
+    doubts = json.loads((out / "doubts-general-claude_rules.json").read_text(encoding="utf-8"))
+    assert [d["verdict"] for d in doubts] == ["right"]
+    pkg = json.loads((out / "package.json").read_text(encoding="utf-8"))
+    assert pkg["own_mistakes"] and pkg["own_mistakes"][0]["from"] == 'ב"ה'
+    assert rep["readings"]["general"]["proofreaders"]["claude_rules"]["fixes"] == 0
+    assert rep["doubts"]["right"] == 1
+    assert (out / "work" / "in" / "0002.xml").exists()
+
+
+def test_experiment_page_shows_both_runs(tmp_path, monkeypatch):
+    from maatik_engine import experiment_view as ev
+
+    test_run_keeps_a_and_b_apart_and_holds_doubts(tmp_path, monkeypatch)
+    root = tmp_path / "compare"
+    root.mkdir()
+    (tmp_path / "run").rename(root / "ms-x-20261220T200000Z")
+    v = ev.view("ms-x", "general", root, tmp_path / "silver")
+    assert set(v["runs"]) == {"claude", "claude_rules"}
+    assert v["runs"]["claude_rules"]["model"] == "claude-opus-5-5, חשיבה low"

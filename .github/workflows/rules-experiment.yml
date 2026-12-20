@@ -1,0 +1,63 @@
+name: rules-experiment
+
+# Does a rules package help Claude as a proofreader? One manuscript, the general model's reading:
+# run A (the site's AI check request) against run B (the same plus the owner's rules, the engine's
+# mistakes, the glossary and Claude's own past mistakes, all from the learning pages only).
+# engine/maatik_engine/rules_experiment.py. By hand only. Costs Claude calls; stops at max_usd.
+# The log is public: it prints numbers only.
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        type: string
+        required: true
+      learn:
+        description: "Learning pages, e.g. 4,8,9,11,12"
+        type: string
+        required: true
+      test:
+        description: "Test pages, e.g. 17,18,19,20,21"
+        type: string
+        required: true
+      effort:
+        description: "Claude effort: low, medium, high"
+        type: string
+        default: "low"
+      max_usd:
+        type: string
+        default: "5"
+      previous_run_stopped:
+        type: boolean
+        default: false
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4
+      - name: Only the test environment
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - name: Run
+        working-directory: engine
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          SLUG: ${{ inputs.slug }}
+          LEARN: ${{ inputs.learn }}
+          TEST: ${{ inputs.test }}
+          EFFORT: ${{ inputs.effort }}
+          MAX_USD: ${{ inputs.max_usd }}
+          STOPPED_FLAG: ${{ inputs.previous_run_stopped && '--previous-run-stopped' || '' }}
+        run: |
+          set -o pipefail
+          case "$LEARN$TEST" in *[!0-9,]*) echo "pages: digits and commas only"; exit 1;; esac
+          modal run modal_app.py::run_rules_experiment --slug "$SLUG" --learn "$LEARN" --test "$TEST" \
+            --effort "$EFFORT" --max-usd "$MAX_USD" $STOPPED_FLAG 2>&1 | tee result.txt
