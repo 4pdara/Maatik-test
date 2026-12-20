@@ -1,0 +1,30 @@
+name: stop-ephemeral
+
+# Lists the test environment's apps and stops any ephemeral app (a `modal run` left running).
+on:
+  workflow_dispatch:
+
+jobs:
+  stop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MODAL_ENVIRONMENT: maatik-test
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - run: pip install modal==1.6.4
+      - run: |
+          modal app list --json > apps.json
+          python - <<'PY'
+          import json, subprocess
+          apps = json.load(open("apps.json"))
+          for a in apps:
+              print({k: a.get(k) for k in a if k.lower() in ("app id", "app_id", "description", "name", "state", "tasks", "created at", "stopped at")})
+          for a in apps:
+              state = str(a.get("State") or a.get("state") or "").lower()
+              aid = a.get("App ID") or a.get("app_id")
+              if "ephemeral" in state and aid:
+                  print("stopping", aid)
+                  subprocess.run(["modal", "app", "stop", aid], check=False)
+          PY
