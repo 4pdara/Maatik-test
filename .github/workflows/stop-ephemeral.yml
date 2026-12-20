@@ -26,5 +26,10 @@ jobs:
               aid = a.get("App ID") or a.get("app_id")
               if "ephemeral" in state and aid:
                   print("stopping", aid)
-                  subprocess.run(["modal", "app", "stop", aid], check=False)
+                  r = subprocess.run(["modal", "app", "stop", aid, "--yes"], capture_output=True, text=True)
+                  if r.returncode:
+                      r = subprocess.run(["modal", "app", "stop", aid], capture_output=True, text=True)
+                  print("stop exit", r.returncode, (r.stdout + r.stderr)[-500:])
           PY
+          sleep 20
+          modal app list
