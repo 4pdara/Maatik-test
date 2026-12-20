@@ -7,6 +7,9 @@ on:
       slug:
         type: string
         required: true
+      test_only:
+        type: boolean
+        default: false
 
 jobs:
   count:
@@ -22,4 +25,5 @@ jobs:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
           MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
           SLUG: ${{ inputs.slug }}
+          TEST_ONLY: ${{ inputs.test_only && 'true' || 'false' }}
         run: python .github/scripts/count_approved.py
