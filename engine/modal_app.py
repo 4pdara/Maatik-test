@@ -1495,6 +1495,61 @@ def run_learning_run(slug: str, pages: str, runs: str, max_usd: float, max_outpu
                      ensure_ascii=False, indent=1))
 
 
+# Test site only: would the dictionary gate do better with the big lexicon? No AI: it reads the
+# corrections that earlier learning runs kept (maatik_engine/dict_gate_check.py; the owner, 21.12.2026).
+@app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=3600,
+              retries=0)
+def dict_gate_check(slug: str, runs: str) -> dict:
+    """runs: "<learning-run folder>:<proofreader name>,..." e.g. ms-x-20261220T230000Z:neon_low."""
+    from maatik_engine import approved_words as aw
+    from maatik_engine import dict_gate_check as dg
+    from maatik_engine import doubt
+    from maatik_engine import rules_experiment as rx
+    from maatik_engine import shared
+
+    volume.reload()
+    root = DATA / "experiments" / "learning-run"
+    pairs = []
+    for part in [p.strip() for p in runs.split(",") if p.strip()]:
+        folder, _, name = part.partition(":")
+        if not folder.startswith(f"{slug}-") or "/" in folder or not re.fullmatch(r"[a-z]+_(low|medium|high)", name) \
+                or not (root / folder / "report.json").exists():
+            raise ValueError("runs: <finished learning-run folder of this manuscript>:<name>")
+        pairs.append((root / folder, name))
+    if not SLUG_RE.match(slug) or not pairs:
+        raise ValueError("bad slug or runs")
+    lexicon = {"counts_db": _counts_db().exists(), "sefaria": LEXICON.exists(),
+               "extra": [n for n in EXTRA_LEXICONS if LEXICON.with_name(f"extra-{n}.tsv.gz").exists()]}
+    if lexicon["counts_db"]:
+        counts = lambda forms: aw.lexicon_counts(_counts_db(), forms)
+    elif lexicon["sefaria"]:
+        merged: dict[str, int] = {}
+        for lx in [doubt.load_lexicon(LEXICON), *_extra_lexicons()]:
+            for k, v in lx.items():
+                merged[k] = merged.get(k, 0) + v
+        counts = lambda forms: {f: merged.get(f, 0) for f in forms}
+    else:
+        return {"lexicon": lexicon, "error": "no big lexicon in the test site"}
+    hit = shared.active_weights(SHARED, "general")
+    t0 = time.monotonic()
+    out = {"lexicon": lexicon, "runs": {}}
+    for d, name in pairs:
+        scorer, err = (rx.engine_scorer(Path(hit[0]), sorted((d / "work" / "in").glob("*.xml"))) if hit
+                       else (None, "no general model"))
+        out["runs"][f"{d.name}:{name}"] = {"engine_score_error": err, **dg.check(d, name, counts, scorer)}
+    seconds = round(time.monotonic() - t0, 1)
+    out.update(seconds=seconds, estimated_usd=_estimate_usd(seconds, 4.0, 8192))
+    _log_run(slug, {"kind": "dict-gate-check", "runs": runs, "at": datetime.now(timezone.utc).isoformat(),
+                    "seconds": seconds, "estimated_usd": out["estimated_usd"], "status": "ok"})
+    volume.commit()
+    return out
+
+
+@app.local_entrypoint()
+def run_dict_gate_check(slug: str, runs: str):
+    print(json.dumps(dict_gate_check.remote(slug, runs), ensure_ascii=False, indent=1))
+
+
 @app.function(image=proofread_image, cpu=0.25, memory=512, timeout=120, retries=0,
               secrets=[modal.Secret.from_name(GEMINI_SECRET_NAME)])
 def gemini_model_info(model: str = "gemini-helium") -> dict:

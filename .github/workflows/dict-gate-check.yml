@@ -1,0 +1,43 @@
+name: dict-gate-check
+
+# Would the dictionary gate do better with the big lexicon? No AI: it reads the corrections that
+# earlier learning runs kept (engine/maatik_engine/dict_gate_check.py). Costs Modal CPU only, a
+# few cents. The log is public: numbers only.
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        type: string
+        required: true
+      runs:
+        description: "<learning-run folder>:<name>, comma separated, e.g. ms-x-20261220T230000Z:neon_low"
+        type: string
+        required: true
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4
+      - name: Only the test environment
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - name: Check
+        working-directory: engine
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          SLUG: ${{ inputs.slug }}
+          RUNS: ${{ inputs.runs }}
+        run: |
+          set -o pipefail
+          case "$SLUG" in *[!a-z0-9-]*) echo "slug: letters, digits, -"; exit 1;; esac
+          case "$RUNS" in ''|*[!a-zA-Z0-9_:,-]*) echo "runs: folder:name,..."; exit 1;; esac
+          modal run modal_app.py::run_dict_gate_check --slug "$SLUG" --runs "$RUNS" 2>&1 | tee result.txt
