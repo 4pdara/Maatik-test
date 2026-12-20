@@ -1,0 +1,43 @@
+name: silver-train
+
+# Stage 2: training on Gemini-proofread lines against approved lines (engine/maatik_engine/silver_train.py).
+# With plan_only (the default) it only lists the pages and line counts and spends nothing on AI.
+on:
+  workflow_dispatch:
+    inputs:
+      slug: {type: string, required: true}
+      n_gold: {type: string, default: "8"}
+      n_silver: {type: string, default: "10"}
+      max_usd: {type: string, default: "6", description: "Cap on the Gemini calls"}
+      epochs: {type: string, default: "8"}
+      plan_only: {type: boolean, default: true}
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4
+      - run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - name: Run
+        working-directory: engine
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          SLUG: ${{ inputs.slug }}
+          N_GOLD: ${{ inputs.n_gold }}
+          N_SILVER: ${{ inputs.n_silver }}
+          MAX_USD: ${{ inputs.max_usd }}
+          EPOCHS: ${{ inputs.epochs }}
+          PLAN: ${{ inputs.plan_only && '--plan-only' || '--no-plan-only' }}
+        run: |
+          set -o pipefail
+          modal run modal_app.py::run_silver_experiment --slug "$SLUG" --n-gold "$N_GOLD" --n-silver "$N_SILVER" \
+            --max-usd "$MAX_USD" --epochs "$EPOCHS" $PLAN 2>&1 | tee result.txt

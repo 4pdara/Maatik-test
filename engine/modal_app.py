@@ -1316,6 +1316,91 @@ def run_proofread_compare(slug: str, readers: str = "base,general", proofreaders
     print(json.dumps(record, ensure_ascii=False, indent=1))
 
 
+# Test site only, stage 2: training on lines Gemini proofread ("silver") against approved
+# lines ("gold") (maatik_engine/silver_train.py).
+SILVER_ROOT = DATA / "experiments" / "silver-train"
+
+
+@app.function(volumes={DATA.as_posix(): volume}, cpu=1.0, memory=2048, timeout=600, retries=0)
+def silver_plan(slug: str, n_gold: int = 8, n_silver: int = 10) -> dict:
+    """Which pages each part would use, and how many lines: nothing is spent but this."""
+    from maatik_engine import silver_train as st
+    from maatik_engine import pagejson as pj
+
+    volume.reload()
+    gold, silver, test = st.choose_pages(_ms_dir(slug), n_gold, n_silver)
+    count = lambda ns: sum(len(pj.training_page(_read_json(_ms_dir(slug) / "pages" / f"{n:04d}.json"))["lines"]) for n in ns)
+    return {"gold": gold, "silver": silver, "test": test,
+            "gold_lines": count(gold), "silver_lines": count(silver), "test_lines": count(test)}
+
+
+@app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=2 * 3600,
+              retries=0, secrets=[modal.Secret.from_name(GEMINI_SECRET_NAME)])
+def silver_prepare(slug: str, stamp: str, silver: list[int], max_usd: float, gemini_thinking: str = "low",
+                   gemini_max_output: int = 15000) -> dict:
+    import os
+
+    from maatik_engine import proofread_compare as pc
+    from maatik_engine import silver_train as st
+
+    if not os.environ.get("GEMINI_API_KEY"):
+        raise ValueError("GEMINI_API_KEY is missing in the test site's secrets")
+    if not 0 < max_usd <= 15:
+        raise ValueError("bad max_usd")
+    os.environ.update(GEMINI_THINKING=gemini_thinking, GEMINI_MAX_OUTPUT=str(gemini_max_output),
+                      GEMINI_MODEL="gemini-4-neon")
+    pc.GEMINI["thinking_level"] = gemini_thinking
+    pc.GEMINI["max_output_tokens"] = gemini_max_output
+    pc.set_gemini_model("gemini-4-neon")
+    volume.reload()
+    out = SILVER_ROOT / f"{slug}-{stamp}"
+    if (out / "silver.json").exists():
+        raise RuntimeError(f"{out.name} already has its silver pages; not paying for them again")
+    out.mkdir(parents=True, exist_ok=True)
+    base = MODELS / DEFAULT_MODEL / BASE_MODELS[DEFAULT_MODEL]["filename"]
+    try:
+        return st.prepare_silver(_ms_dir(slug), base, silver, out, threads=3, workers=4, max_usd=max_usd)
+    finally:
+        volume.commit()
+
+
+@app.function(image=gpu_train_image, volumes={DATA.as_posix(): volume}, gpu=GPU_TYPE, cpu=GPU_TRAIN_CPU,
+              memory=GPU_TRAIN_MEMORY_MIB, timeout=3 * 3600, retries=0)
+def silver_train_arms(slug: str, stamp: str, gold: list[int], silver: list[int], test: list[int], epochs: int = 8) -> dict:
+    from maatik_engine import silver_train as st
+
+    volume.reload()
+    out = SILVER_ROOT / f"{slug}-{stamp}"
+    if not (out / "silver.json").exists():
+        raise RuntimeError("no silver pages: run silver_prepare first")
+    if (out / "models").exists():
+        raise RuntimeError(f"{out.name} was already trained; not training again")
+    t0 = time.monotonic()
+    base = MODELS / DEFAULT_MODEL / BASE_MODELS[DEFAULT_MODEL]["filename"]
+    try:
+        report = st.train_arms(_ms_dir(slug), base, gold, silver, test, out, epochs=epochs,
+                               threads=int(GPU_TRAIN_CPU) - 2, workers=2, device=GPU_DEVICE)
+        report["modal_usd"] = _estimate_usd(time.monotonic() - t0, GPU_TRAIN_CPU, GPU_TRAIN_MEMORY_MIB, GPU_TYPE)
+        return report
+    finally:
+        volume.commit()
+
+
+@app.local_entrypoint()
+def run_silver_experiment(slug: str, n_gold: int = 8, n_silver: int = 10, max_usd: float = 6.0,
+                          epochs: int = 8, plan_only: bool = True):
+    """For the silver-train workflow. With plan_only (the default) it only shows the pages."""
+    plan = silver_plan.remote(slug, n_gold, n_silver)
+    print(json.dumps({"plan": plan}, ensure_ascii=False, indent=1), flush=True)
+    if plan_only:
+        return
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    silver = silver_prepare.remote(slug, stamp, plan["silver"], max_usd)
+    print(json.dumps({"silver": silver}, ensure_ascii=False, indent=1), flush=True)
+    report = silver_train_arms.remote(slug, stamp, plan["gold"], plan["silver"], plan["test"], epochs)
+    print(json.dumps({"report": report}, ensure_ascii=False, indent=1), flush=True)
+
+
 @app.function(volumes={DATA.as_posix(): volume}, cpu=TRAIN_CPU, memory=TRAIN_MEMORY_MIB, timeout=3 * 3600)
 def e2e_synthetic(pages: int = 8, n_test: int = 2, epochs: int = 10) -> dict:
     """Whole pipeline on a synthetic manuscript with known truth (see maatik_engine/e2e.py)."""

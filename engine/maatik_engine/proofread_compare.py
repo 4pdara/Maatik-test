@@ -264,7 +264,8 @@ def _proofread(pname, fn, rname, pages, hyp, ref, out_dir, workers, spent, max_u
             RAW.clear()
     (out_dir / f"fixes-{rname}-{pname}.json").write_text(json.dumps(judged, ensure_ascii=False, indent=1), encoding="utf-8")
     cov = [l for l in ref if l in covered]
-    return {"after": score([(corrected[l], ref[l]) for l in ref]),
+    return {"_corrected": corrected, "_covered": sorted(covered),
+            "after": score([(corrected[l], ref[l]) for l in ref]),
             "answered_lines": len(cov), "all_bands": all_bands, "band_offset": band_offset,
             "raw_answered": score([(hyp[l], ref[l]) for l in cov]) if cov else None,
             "after_answered": score([(corrected[l], ref[l]) for l in cov]) if cov else None,
@@ -326,6 +327,9 @@ def run(ms_dir: Path, readers: dict[str, Path], proofreaders: list[str], out_dir
         with ThreadPoolExecutor(len(ask)) as ex:
             done = dict(zip(ask, ex.map(lambda item: _proofread(item[0], item[1], rname, pages, hyp, ref, out_dir,
                                                                  workers, spent, max_usd, band_offset, max_bands), ask.items())))
+        for d in done.values():
+            d.pop("_corrected", None)
+            d.pop("_covered", None)
         reading["proofreaders"] = done
         report["readings"][rname] = reading
     report["ai_usd"] = round(spent["usd"], 4)

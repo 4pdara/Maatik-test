@@ -61,3 +61,8 @@ def test_gemini_tokens_interactions_totals():
              "total_output_tokens": 1950, "output_tokens_by_modality": [{"modality": "text", "tokens": 1950}],
              "total_thought_tokens": 3083, "initial_input_tokens": 1931}
     assert pc._gemini_tokens({"usage": usage}) == (1931, 5033)
+
+
+def test_silver_module_imports():
+    from maatik_engine import silver_train
+    assert callable(silver_train.choose_pages) and callable(silver_train.train_arms)
