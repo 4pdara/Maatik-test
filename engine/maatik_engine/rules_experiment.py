@@ -232,11 +232,19 @@ def _verdict_alone(f: dict, hyp: dict, ref: dict) -> str:
 
 def run(ms_dir: Path, model: Path, learn: list[int], test: list[int], out_dir: Path, *,
         efforts: tuple[str, ...] = ("low",), max_usd: float = 5.0, threads: int = 3, workers: int = 4,
-        reuse_from: Path | None = None, gates_on: bool = True) -> dict:
+        reuse_from: Path | None = None, gates_on: bool = True, proofreader: str = "claude",
+        gemini_model: str = "gemini-4-neon", gemini_max_output: int = 12000) -> dict:
+    """proofreader "gemini": run B is sent to Gemini (each effort is its thinking level), with the
+    rules package, the learning pass and run A of an earlier Claude run (reuse_from is required),
+    so both proofreaders get the same package (the owner, 20.12.2026)."""
     import anthropic
 
     if set(learn) & set(test):
         raise ValueError("a learning page is also a test page")
+    if proofreader not in ("claude", "gemini"):
+        raise ValueError("unknown proofreader")
+    if proofreader == "gemini" and not reuse_from:
+        raise ValueError("Gemini takes the package of an earlier Claude run: give reuse_from")
     t0 = time.monotonic()
     out_dir.mkdir(parents=True, exist_ok=True)
     client = anthropic.Anthropic(max_retries=4)
@@ -328,14 +336,23 @@ def run(ms_dir: Path, model: Path, learn: list[int], test: list[int], out_dir: P
     (out_dir / "gates.json").write_text(json.dumps(gate_info, ensure_ascii=False, indent=1), encoding="utf-8")
 
     proofreaders = {"claude": res_a}
+    if proofreader == "gemini":
+        pc.set_gemini_model(gemini_model)
+        pc.GEMINI["max_output_tokens"] = gemini_max_output
+        pc.GEMINI["input_tokens_guess"] = 6000  # the request with the package is about 4,500
     for effort in efforts:
-        name = f"claude_rules_{effort}"
+        name = f"{proofreader}_rules_{effort}"
         every: list[dict] = []
+        if proofreader == "gemini":
+            pc.GEMINI["thinking_level"] = effort
 
         def ask_b(img, band):
             got: list = []
-            fixes, use, err = review.ask_band(client, img, band, effort=effort, prompt=prompt_b,
-                                              schema=SCHEMA_DOUBT, raw_out=got)
+            if proofreader == "gemini":
+                fixes, use, err = pc.ask_gemini(img, band, prompt=prompt_b, schema=SCHEMA_DOUBT, raw_out=got)
+            else:
+                fixes, use, err = review.ask_band(client, img, band, effort=effort, prompt=prompt_b,
+                                                  schema=SCHEMA_DOUBT, raw_out=got)
             doubtful = {_doubt_key(f) for _, fs in got for f in fs if isinstance(f, dict) and f.get("doubt")}
             for f in fixes:
                 line_no = next(i + 1 for i, l in enumerate(band) if l["id"] == f["line_id"])
@@ -343,7 +360,7 @@ def run(ms_dir: Path, model: Path, learn: list[int], test: list[int], out_dir: P
             every.extend(fixes)
             return fixes, use, err
 
-        res = pc._proofread("claude", ask_b, "general", test_pages, t_hyp, t_ref, out_dir, workers, spent, max_usd)
+        res = pc._proofread(proofreader, ask_b, "general", test_pages, t_hyp, t_ref, out_dir, workers, spent, max_usd)
         # _proofread judged every correction; what counts for B is judged again below
         res = {k: res[k] for k in ("answered_lines", "all_bands", "bands", "errors", "error_count",
                                     "stopped_at_cap", "input_tokens", "output_tokens", "usd") if k in res}
@@ -366,15 +383,21 @@ def run(ms_dir: Path, model: Path, learn: list[int], test: list[int], out_dir: P
         for x in judged:
             k = by_kind.setdefault(x["kind"], {"right": 0, "harmful": 0, "neutral": 0, "not_applied": 0})
             k[x["verdict"]] += 1
-        proofreaders[name] = {**res, **after, "by_kind": by_kind, "label": f"Claude עם כללים, חשיבה {effort}",
+        proofreaders[name] = {**res, **after, "by_kind": by_kind,
+                              "label": f"{'Neon' if proofreader == 'gemini' else 'Claude'} עם כללים, חשיבה {effort}",
                               "without_gates": no_gates, "with_preticked": with_preticked, "doubts": by_gate, "effort": effort}
     a_keep.replace(a_file)
+    for stray in (out_dir / "fixes-general-gemini.json",):
+        stray.unlink(missing_ok=True)  # _proofread's own judging of B (all corrections), not used
 
     report = {"manuscript": ms_dir.name, "kind": "rules-experiment", "learn_pages": learn, "test_pages": test,
               "approved_lines": len(t_ref), "learn_lines": len(l_ref), "reused_from": reused,
               "same_reading_as_reused": same_reading,
               "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "claude_model": review.MODEL, "claude_effort": ",".join(efforts), "max_usd": max_usd,
+              "proofreader": proofreader,
+              "gemini": ({"model": gemini_model, "thinking_level": ",".join(efforts),
+                          "max_output_tokens": gemini_max_output} if proofreader == "gemini" else None),
               "package": {"engine_letter_swaps": len(mistakes["letters"]), "engine_word_pairs": len(mistakes["words"]),
                           "abbreviations": len(gloss["abbreviations"]), "glossary_words": len(gloss["words"]),
                           "own_mistakes": len(own), "chars": len(text)},

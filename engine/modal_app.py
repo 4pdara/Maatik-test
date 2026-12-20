@@ -1319,10 +1319,10 @@ def run_proofread_compare(slug: str, readers: str = "base,general", proofreaders
 # Test site only: does a rules package help the AI proofreader? (maatik_engine/rules_experiment.py,
 # the owner, 20.12.2026). Claude only; the run is written in the proofread-compare layout.
 @app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=2 * 3600,
-              retries=0, secrets=[modal.Secret.from_name(ASSISTANT_SECRET_NAME)])
+              retries=0, secrets=[modal.Secret.from_name(ASSISTANT_SECRET_NAME), modal.Secret.from_name(GEMINI_SECRET_NAME)])
 def rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_usd: float = 5.0,
                      workers: int = 4, previous_run_stopped: bool = False, reuse_run: str = "",
-                     gates: bool = True) -> dict:
+                     gates: bool = True, proofreader: str = "claude", gemini_max_output: int = 12000) -> dict:
     import os
 
     from maatik_engine import rules_experiment as rx
@@ -1340,8 +1340,11 @@ def rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_
         reuse = DATA / "experiments" / "proofread-compare" / reuse_run
         if not reuse_run.startswith(f"{slug}-") or "/" in reuse_run or not (reuse / "report.json").exists():
             raise ValueError("reuse_run is not a finished run of this manuscript")
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        raise ValueError("ANTHROPIC_API_KEY is missing in the test site's secrets")
+    if proofreader not in ("claude", "gemini") or not 2000 <= gemini_max_output <= 64000:
+        raise ValueError("bad proofreader or Gemini output cap")
+    key = "GEMINI_API_KEY" if proofreader == "gemini" else "ANTHROPIC_API_KEY"
+    if not os.environ.get(key):
+        raise ValueError(f"{key} is missing in the test site's secrets")
     volume.reload()
     hit = shared.active_weights(SHARED, "general")
     if not hit:
@@ -1356,12 +1359,13 @@ def rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = root / f"{slug}-{stamp}"
     record = {"kind": "rules-experiment", "slug": slug, "learn": learn_pages, "test": test_pages, "effort": effort,
-              "reuse_run": reuse_run or None, "gates": gates,
+              "reuse_run": reuse_run or None, "gates": gates, "proofreader": proofreader,
               "out": str(out), "started_at": datetime.now(timezone.utc).isoformat()}
     _start_run(slug, record)
     try:
         report = rx.run(_ms_dir(slug), hit[0], learn_pages, test_pages, out, efforts=efforts, max_usd=max_usd,
-                        workers=workers, reuse_from=reuse, gates_on=gates)
+                        workers=workers, reuse_from=reuse, gates_on=gates, proofreader=proofreader,
+                        gemini_max_output=gemini_max_output)
         record.update(status="ok", report=report)
     except Exception as e:  # noqa: BLE001
         record.update(status="failed", error=str(e)[:2000])
@@ -1377,10 +1381,11 @@ def rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_
 @app.local_entrypoint()
 def run_rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_usd: float = 5.0,
                          workers: int = 4, previous_run_stopped: bool = False, reuse_run: str = "",
-                         gates: bool = True):
+                         gates: bool = True, proofreader: str = "claude", gemini_max_output: int = 12000):
     """For the rules-experiment workflow: run it and print its report (numbers only)."""
     print(json.dumps(rules_experiment.remote(slug, learn, test, effort, max_usd, workers, previous_run_stopped,
-                                             reuse_run, gates), ensure_ascii=False, indent=1))
+                                             reuse_run, gates, proofreader, gemini_max_output),
+                     ensure_ascii=False, indent=1))
 
 
 @app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=1.0, memory=2048, timeout=30 * 60,

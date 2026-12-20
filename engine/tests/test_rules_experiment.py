@@ -149,3 +149,35 @@ def test_neon_probe_reserves_worst_case_and_reports(tmp_path, monkeypatch):
     asked.clear()
     rep = rx.neon_probe(run_dir, tmp_path / "probe2", max_usd=0.3)
     assert asked == [] and rep["levels"]["medium"]["skipped"]
+
+
+def test_gemini_b_run_uses_the_claude_package(tmp_path, monkeypatch):
+    calls = []
+    _fakes(monkeypatch, calls)
+    ms = _ms(tmp_path)
+    first = tmp_path / "first"
+    rx.run(ms, tmp_path / "m", [1], [2], first, efforts=("low",), workers=1)
+    asked = []
+
+    def fake_gemini(img, band, prompt=None, schema=None, raw_out=None):
+        asked.append((rx.pc.GEMINI["thinking_level"], rx.pc.GEMINI["model"], "you changed" in prompt))
+        raw = [{"line": i + 1, "from": "שלומ", "to": "שלום", "kind": "final", "why": "", "doubt": False}
+               for i, l in enumerate(band) if "שלומ" in (l.get("text") or "")]
+        if raw_out is not None:
+            raw_out.append((band, raw))
+        return review.clean_fixes(raw, band), {"input_tokens": 4500, "output_tokens": 5000, "usd": 0.09}, None
+
+    monkeypatch.setattr(rx.pc, "ask_gemini", fake_gemini)
+    calls.clear()
+    out = tmp_path / "neon"
+    rep = rx.run(ms, tmp_path / "m", [1], [2], out, efforts=("low",), workers=1, reuse_from=first,
+                 proofreader="gemini", gemini_max_output=10000)
+    assert calls == [] and asked == [("low", "gemini-4-neon", True)]
+    pr = rep["readings"]["general"]["proofreaders"]
+    assert set(pr) == {"claude", "gemini_rules_low"} and pr["gemini_rules_low"]["verdicts"]["right"] == 1
+    assert pr["gemini_rules_low"]["label"] == "Neon עם כללים, חשיבה low"
+    assert (out / "fixes-general-gemini_rules_low.json").exists() and not (out / "fixes-general-gemini.json").exists()
+    assert json.loads((out / "fixes-general-claude.json").read_text(encoding="utf-8")) == \
+        json.loads((first / "fixes-general-claude.json").read_text(encoding="utf-8"))
+    with __import__("pytest").raises(ValueError):
+        rx.run(ms, tmp_path / "m", [1], [2], tmp_path / "x", proofreader="gemini")

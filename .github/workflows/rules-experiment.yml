@@ -37,6 +37,14 @@ on:
         description: "Code gates on run B's corrections"
         type: boolean
         default: true
+      proofreader:
+        description: "Run B by claude or gemini (gemini needs reuse_run)"
+        type: string
+        default: "claude"
+      extra:
+        description: "workers=N gemini_max_output=N"
+        type: string
+        default: ""
 
 env:
   MODAL_ENVIRONMENT: maatik-test
@@ -66,10 +74,21 @@ jobs:
           STOPPED_FLAG: ${{ inputs.previous_run_stopped && '--previous-run-stopped' || '' }}
           REUSE: ${{ inputs.reuse_run }}
           GATES_FLAG: ${{ inputs.gates && '--gates' || '--no-gates' }}
+          PROOFREADER: ${{ inputs.proofreader }}
+          EXTRA: ${{ inputs.extra }}
         run: |
           set -o pipefail
           case "$LEARN$TEST" in *[!0-9,]*) echo "pages: digits and commas only"; exit 1;; esac
           case "$EFFORT" in *[!a-z,]*) echo "effort: low,medium,high"; exit 1;; esac
           case "$REUSE" in *[!a-zA-Z0-9-]*) echo "reuse_run: a folder name"; exit 1;; esac
+          case "$PROOFREADER" in claude|gemini) ;; *) echo "proofreader: claude or gemini"; exit 1;; esac
+          EXTRA_FLAGS=""
+          for kv in $EXTRA; do
+            k="${kv%%=*}"; v="${kv#*=}"
+            case "$k" in workers|gemini_max_output) ;; *) echo "unknown option $k"; exit 1;; esac
+            case "$v" in ''|*[!0-9]*) echo "bad value for $k"; exit 1;; esac
+            EXTRA_FLAGS="$EXTRA_FLAGS --${k//_/-} $v"
+          done
           modal run modal_app.py::run_rules_experiment --slug "$SLUG" --learn "$LEARN" --test "$TEST" \
-            --effort "$EFFORT" --max-usd "$MAX_USD" --reuse-run "$REUSE" $GATES_FLAG $STOPPED_FLAG 2>&1 | tee result.txt
+            --effort "$EFFORT" --max-usd "$MAX_USD" --reuse-run "$REUSE" $GATES_FLAG \
+            --proofreader "$PROOFREADER" $EXTRA_FLAGS $STOPPED_FLAG 2>&1 | grep -v "gemini reply shape" | tee result.txt
