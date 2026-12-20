@@ -1,0 +1,28 @@
+name: same-lines
+
+# Claude and Gemini scored on the same lines (numbers only).
+on:
+  workflow_dispatch:
+    inputs:
+      slug: {type: string, required: true}
+      claude_run: {type: string, required: true, description: "stamp of the run with Claude's corrections"}
+      gemini_run: {type: string, required: true, description: "stamp of the run with Gemini's corrections"}
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4 pillow==12.0.0 rapidfuzz==3.14.6
+      - env:
+          SLUG: ${{ inputs.slug }}
+          CLAUDE_RUN: ${{ inputs.claude_run }}
+          GEMINI_RUN: ${{ inputs.gemini_run }}
+        run: python .github/scripts/same_lines.py

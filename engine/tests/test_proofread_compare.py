@@ -53,3 +53,11 @@ def test_cap_reserves_worst_case(tmp_path):
     out = pc._proofread("gemini", fake, "base", pages, hyp, hyp, tmp_path, 2, spent, worst * 3)
     assert out["stopped_at_cap"] and len(calls) == 2
     assert abs(spent["usd"] - 2 * worst) < 1e-9
+
+
+def test_gemini_tokens_interactions_totals():
+    usage = {"total_tokens": 6964, "total_input_tokens": 1931,
+             "input_tokens_by_modality": [{"modality": "text", "tokens": 850}, {"modality": "image", "tokens": 1081}],
+             "total_output_tokens": 1950, "output_tokens_by_modality": [{"modality": "text", "tokens": 1950}],
+             "total_thought_tokens": 3083, "initial_input_tokens": 1931}
+    assert pc._gemini_tokens({"usage": usage}) == (1931, 5033)

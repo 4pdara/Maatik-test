@@ -82,7 +82,13 @@ def worst_cost(proofreader: str) -> float:
 
 
 def _gemini_tokens(reply: dict) -> tuple[int, int]:
-    """(input, output) tokens from the reply's usage, wherever the API puts them."""
+    """(input, output) tokens from the reply's usage. The Interactions API gives totals
+    (total_input_tokens, total_output_tokens, total_thought_tokens) beside breakdowns of the
+    same tokens (by modality, initial input), so the totals are taken when they are there."""
+    u = reply.get("usage") if isinstance(reply, dict) else None
+    if isinstance(u, dict) and "total_input_tokens" in u:
+        return (int(u.get("total_input_tokens") or 0),
+                int(u.get("total_output_tokens") or 0) + int(u.get("total_thought_tokens") or 0))
     tin = tout = 0
 
     def walk(o, in_usage=False):
