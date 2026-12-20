@@ -1,0 +1,23 @@
+name: model-check
+
+# Was a manuscript in the test site's active models' training? Booleans and numbers only.
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        type: string
+        required: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install modal==1.6.4
+      - env:
+          MODAL_ENVIRONMENT: maatik-test
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          SLUG: ${{ inputs.slug }}
+        run: python .github/scripts/model_check.py
