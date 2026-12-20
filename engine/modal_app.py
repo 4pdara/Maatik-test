@@ -1383,6 +1383,39 @@ def run_rules_experiment(slug: str, learn: str, test: str, effort: str = "low", 
                                              reuse_run, gates), ensure_ascii=False, indent=1))
 
 
+@app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=1.0, memory=2048, timeout=30 * 60,
+              retries=0, secrets=[modal.Secret.from_name(GEMINI_SECRET_NAME)])
+def neon_probe(slug: str, reuse_run: str, levels: str = "medium,high", max_output: int = 32000,
+               max_usd: float = 1.0) -> dict:
+    """One band per thinking level, with the rules package of an earlier rules run
+    (maatik_engine/rules_experiment.neon_probe). Gemini only, nothing else is paid."""
+    import os
+
+    from maatik_engine import rules_experiment as rx
+
+    lv = tuple(x.strip() for x in levels.split(",") if x.strip())
+    if not lv or set(lv) - {"low", "medium", "high"} or not 2000 <= max_output <= 64000 or not 0 < max_usd <= 2:
+        raise ValueError("bad levels, output cap or spending cap")
+    if not os.environ.get("GEMINI_API_KEY"):
+        raise ValueError("GEMINI_API_KEY is missing in the test site's secrets")
+    volume.reload()
+    reuse = DATA / "experiments" / "proofread-compare" / reuse_run
+    if not reuse_run.startswith(f"{slug}-") or "/" in reuse_run or not (reuse / "package.txt").exists():
+        raise ValueError("reuse_run is not a rules run of this manuscript")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    out = DATA / "experiments" / "neon-probe" / f"{slug}-{stamp}"
+    try:
+        return rx.neon_probe(reuse, out, levels=lv, max_output=max_output, max_usd=max_usd)
+    finally:
+        volume.commit()
+
+
+@app.local_entrypoint()
+def run_neon_probe(slug: str, reuse_run: str, levels: str = "medium,high", max_output: int = 32000,
+                   max_usd: float = 1.0):
+    print(json.dumps(neon_probe.remote(slug, reuse_run, levels, max_output, max_usd), ensure_ascii=False, indent=1))
+
+
 # Test site only, stage 2: training on lines Gemini proofread ("silver") against approved
 # lines ("gold") (maatik_engine/silver_train.py).
 SILVER_ROOT = DATA / "experiments" / "silver-train"

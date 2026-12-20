@@ -1,0 +1,56 @@
+name: neon-probe
+
+# One band per Gemini thinking level with the rules package of an earlier rules run: does Neon
+# answer when its output cap is raised, and what does the thinking cost? By hand only. Costs
+# Gemini calls, at most max_usd. The log is public: numbers only.
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        type: string
+        required: true
+      reuse_run:
+        description: "The rules run whose package and reading to use (folder name)"
+        type: string
+        required: true
+      levels:
+        type: string
+        default: "medium,high"
+      max_output:
+        type: string
+        default: "32000"
+      max_usd:
+        type: string
+        default: "1"
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4
+      - name: Only the test environment
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - name: Probe
+        working-directory: engine
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          SLUG: ${{ inputs.slug }}
+          REUSE: ${{ inputs.reuse_run }}
+          LEVELS: ${{ inputs.levels }}
+          MAX_OUTPUT: ${{ inputs.max_output }}
+          MAX_USD: ${{ inputs.max_usd }}
+        run: |
+          set -o pipefail
+          case "$REUSE" in *[!a-zA-Z0-9-]*) echo "reuse_run: a folder name"; exit 1;; esac
+          case "$LEVELS" in *[!a-z,]*) echo "levels: low,medium,high"; exit 1;; esac
+          modal run modal_app.py::run_neon_probe --slug "$SLUG" --reuse-run "$REUSE" --levels "$LEVELS" \
+            --max-output "$MAX_OUTPUT" --max-usd "$MAX_USD" 2>&1 | grep -v "gemini reply shape" | tee result.txt

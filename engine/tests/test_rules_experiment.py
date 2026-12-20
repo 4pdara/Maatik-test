@@ -119,3 +119,33 @@ def test_experiment_page_shows_both_runs(tmp_path, monkeypatch):
     assert v["runs"]["claude_rules_low"]["label"] == "Claude עם כללים, חשיבה low"
     line = next(l for l in v["lines"] if l["ai"]["claude_rules_low"]["doubts"])
     assert line["ai"]["claude_rules_low"]["doubts"][0]["gate"] == "ai_doubt"
+
+
+def test_neon_probe_reserves_worst_case_and_reports(tmp_path, monkeypatch):
+    calls = []
+    _fakes(monkeypatch, calls)
+    ms = _ms(tmp_path)
+    run_dir = tmp_path / "run"
+    rx.run(ms, tmp_path / "m", [1], [2], run_dir, efforts=("low",), workers=1)
+    # the engine's reading of the test page, as kraken writes it (here: the engine read "שלומ")
+    alto = (run_dir / "work" / "in-general" / "0002.xml").read_text(encoding="utf-8")
+    (run_dir / "work" / "read-general" / "0002.xml").write_text(alto.replace("שלום", "שלומ"), encoding="utf-8")
+    asked = []
+
+    def fake_gemini(img, band, prompt=None, schema=None, raw_out=None):
+        asked.append((rx.pc.GEMINI["thinking_level"], rx.pc.GEMINI["max_output_tokens"], "Rules for these" in prompt))
+        raw = [{"line": 1, "from": "שלומ", "to": "שלום", "kind": "final", "why": "", "doubt": False}]
+        if raw_out is not None:
+            raw_out.append((band, raw))
+        return review.clean_fixes(raw, band), {"input_tokens": 4000, "output_tokens": 9000, "thought_tokens": 8000,
+                                               "usd": 0.147}, None
+
+    monkeypatch.setattr(rx.pc, "ask_gemini", fake_gemini)
+    rep = rx.neon_probe(run_dir, tmp_path / "probe", max_usd=1.0)
+    assert [a[:2] for a in asked] == [("medium", 32000), ("high", 32000)] and all(a[2] for a in asked)
+    assert rep["levels"]["high"]["answered"] and rep["levels"]["medium"]["verdicts"]["right"] == 1
+    assert rep["worst_per_request"] < 0.5 and rep["usd"] == 0.294
+    # a cap smaller than one request's worst case sends nothing
+    asked.clear()
+    rep = rx.neon_probe(run_dir, tmp_path / "probe2", max_usd=0.3)
+    assert asked == [] and rep["levels"]["medium"]["skipped"]

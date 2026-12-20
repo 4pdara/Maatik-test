@@ -385,3 +385,58 @@ def run(ms_dir: Path, model: Path, learn: list[int], test: list[int], out_dir: P
     report["seconds"] = round(time.monotonic() - t0, 1)
     (out_dir / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     return report
+
+
+def neon_probe(reuse_from: Path, out_dir: Path, *, levels: tuple[str, ...] = ("medium", "high"),
+               max_output: int = 32000, max_usd: float = 1.0, model: str = "gemini-4-neon",
+               input_guess: int = 6000) -> dict:
+    """One band of the test pages, sent to Gemini once per thinking level with the rules package of
+    an earlier run (its package.txt, its reading of the test pages): does it answer when its output
+    cap is raised, and what does the thinking cost? (the owner, 20.12.2026: "תריץ"). Each request's
+    worst case is reserved before it is sent; nothing is sent past max_usd."""
+    from .calibrate import _texts_by_line_id
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    text = (reuse_from / "package.txt").read_text(encoding="utf-8")
+    prompt_b = review.PROMPT + "\n\n" + text.replace("{", "{{").replace("}", "}}")
+    first = sorted((reuse_from / "work" / "in-general").glob("*.xml"))[0]
+    page = pj.from_alto(first.read_text(encoding="utf-8"))
+    hyp = _texts_by_line_id((reuse_from / "work" / "read-general" / first.name).read_text(encoding="utf-8"))
+    ref = {l["id"]: l["text"] for l in page["lines"]}
+    lines = [dict(l, text=hyp.get(l["id"], "")) for l in page["lines"]]
+    band = review.bands(lines)[0]
+    img = Path(page["image"]["file"])
+    pc.set_gemini_model(model)
+    pc.GEMINI["max_output_tokens"] = max_output
+    pc.GEMINI["input_tokens_guess"] = input_guess
+    worst = pc.worst_cost("gemini")
+    spent, results = 0.0, {}
+    for level in levels:
+        if spent + worst > max_usd:
+            results[level] = {"skipped": "the cap would be passed"}
+            continue
+        pc.GEMINI["thinking_level"] = level
+        got: list = []
+        t0 = time.monotonic()
+        fixes, use, err = pc.ask_gemini(img, band, prompt=prompt_b, schema=SCHEMA_DOUBT, raw_out=got)
+        spent += use.get("usd") or (worst if err else 0.0)
+        doubtful = {_doubt_key(f) for _, fs in got for f in fs if isinstance(f, dict) and f.get("doubt")}
+        for f in fixes:
+            line_no = next(i + 1 for i, l in enumerate(band) if l["id"] == f["line_id"])
+            f["doubt"] = (line_no, f["from"], f["to"]) in doubtful
+        taken = [f for f in fixes if not f["doubt"]]
+        judged, after = _judge(taken, {l["id"]: l["text"] for l in band}, {l["id"]: ref[l["id"]] for l in band})
+        (out_dir / f"probe-{level}.json").write_text(json.dumps({"fixes": fixes, "judged": judged}, ensure_ascii=False,
+                                                                indent=1), encoding="utf-8")
+        results[level] = {"answered": err is None, "error": (err or "")[:200], "seconds": round(time.monotonic() - t0, 1),
+                          "input_tokens": use.get("input_tokens"), "output_and_thought_tokens": use.get("output_tokens"),
+                          "thought_tokens": use.get("thought_tokens"), "usd": use.get("usd"),
+                          "fixes": len(fixes), "doubts": sum(1 for f in fixes if f["doubt"]), "verdicts": after["verdicts"]}
+        print(f"[probe {level}] {json.dumps(results[level])}", flush=True)
+    if pc.RAW:
+        (out_dir / "raw-probe-gemini.json").write_text(json.dumps(pc.RAW, ensure_ascii=False, indent=1), encoding="utf-8")
+        pc.RAW.clear()
+    report = {"kind": "neon-probe", "reused_from": reuse_from.name, "model": model, "max_output_tokens": max_output,
+              "band_lines": len(band), "worst_per_request": round(worst, 4), "usd": round(spent, 4), "levels": results}
+    (out_dir / "report-probe.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    return report

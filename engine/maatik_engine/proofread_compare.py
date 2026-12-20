@@ -127,18 +127,19 @@ def _gemini_texts(o, out: list) -> list:
     return out
 
 
-def ask_gemini(img_path: Path, band: list[dict]) -> tuple[list[dict], dict, str | None]:
+def ask_gemini(img_path: Path, band: list[dict], prompt: str | None = None, schema: dict | None = None,
+               raw_out: list | None = None) -> tuple[list[dict], dict, str | None]:
     """The same request as review.ask_band, sent to Gemini: (corrections, use, error)."""
     if NO_CREDIT["hit"]:
         return [], {}, "Gemini HTTP 402: skipped, no credit"
     text = "\n".join(f"{k + 1}: {l.get('text') or ''}" for k, l in enumerate(band))
     body = {"model": GEMINI["model"],
-            "input": [{"type": "text", "text": review.PROMPT.format(n=len(band), lines=text)},
+            "input": [{"type": "text", "text": (prompt or review.PROMPT).format(n=len(band), lines=text)},
                       {"type": "image", "data": base64.b64encode(review.band_jpeg(img_path, band)).decode(),
                        "mime_type": "image/jpeg", "resolution": GEMINI["resolution"]}],
             "generation_config": {"thinking_level": GEMINI["thinking_level"],
                                   "max_output_tokens": GEMINI["max_output_tokens"]},
-            "response_format": {"type": "text", "mime_type": "application/json", "schema": review.SCHEMA}}
+            "response_format": {"type": "text", "mime_type": "application/json", "schema": schema or review.SCHEMA}}
     req = urllib.request.Request(GEMINI["url"], data=json.dumps(body).encode(), method="POST", headers={
         "x-goog-api-key": os.environ["GEMINI_API_KEY"], "Content-Type": "application/json",
         "Api-Revision": GEMINI["api_revision"]})
@@ -153,11 +154,17 @@ def ask_gemini(img_path: Path, band: list[dict]) -> tuple[list[dict], dict, str 
             tin, tout = _gemini_tokens(reply)
             use = {"input_tokens": tin, "output_tokens": tout,
                    "usd": round(tin / 1e6 * GEMINI["usd_per_mtok_in"] + tout / 1e6 * GEMINI["usd_per_mtok_out"], 5)}
+            u = reply.get("usage") if isinstance(reply, dict) else None
+            if isinstance(u, dict) and "total_thought_tokens" in u:
+                use["thought_tokens"] = int(u.get("total_thought_tokens") or 0)
             for t in reversed(_gemini_texts(reply, [])):
                 try:
-                    return review.clean_fixes(json.loads(t).get("fixes"), band), use, None
+                    raw = json.loads(t).get("fixes")
                 except (ValueError, AttributeError):
                     continue
+                if raw_out is not None:
+                    raw_out.append((band, raw or []))
+                return review.clean_fixes(raw, band), use, None
             return [], use, "Gemini returned no JSON"
         except urllib.error.HTTPError as e:
             err = f"Gemini HTTP {e.code}: {e.read()[:300].decode(errors='replace')}"
