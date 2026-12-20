@@ -22,6 +22,9 @@ on:
       max_usd:
         type: string
         default: "1"
+      gemini_model:
+        type: string
+        default: "gemini-4-neon"
 
 env:
   MODAL_ENVIRONMENT: maatik-test
@@ -48,9 +51,11 @@ jobs:
           LEVELS: ${{ inputs.levels }}
           MAX_OUTPUT: ${{ inputs.max_output }}
           MAX_USD: ${{ inputs.max_usd }}
+          GEMINI_MODEL: ${{ inputs.gemini_model }}
         run: |
           set -o pipefail
           case "$REUSE" in *[!a-zA-Z0-9-]*) echo "reuse_run: a folder name"; exit 1;; esac
           case "$LEVELS" in *[!a-z,]*) echo "levels: low,medium,high"; exit 1;; esac
+          case "$GEMINI_MODEL" in gemini-4-neon|gemini-helium) ;; *) echo "gemini_model: gemini-4-neon or gemini-helium"; exit 1;; esac
           modal run modal_app.py::run_neon_probe --slug "$SLUG" --reuse-run "$REUSE" --levels "$LEVELS" \
-            --max-output "$MAX_OUTPUT" --max-usd "$MAX_USD" 2>&1 | grep -v "gemini reply shape" | tee result.txt
+            --max-output "$MAX_OUTPUT" --max-usd "$MAX_USD" --gemini-model "$GEMINI_MODEL" 2>&1 | grep -v "gemini reply shape" | tee result.txt

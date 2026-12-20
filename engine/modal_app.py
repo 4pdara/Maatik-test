@@ -1407,7 +1407,7 @@ def run_rules_experiment(slug: str, learn: str, test: str, effort: str = "low", 
 @app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=1.0, memory=2048, timeout=30 * 60,
               retries=0, secrets=[modal.Secret.from_name(GEMINI_SECRET_NAME)])
 def neon_probe(slug: str, reuse_run: str, levels: str = "medium,high", max_output: int = 32000,
-               max_usd: float = 1.0) -> dict:
+               max_usd: float = 1.0, gemini_model: str = "gemini-4-neon") -> dict:
     """One band per thinking level, with the rules package of an earlier rules run
     (maatik_engine/rules_experiment.neon_probe). Gemini only, nothing else is paid."""
     import os
@@ -1415,8 +1415,9 @@ def neon_probe(slug: str, reuse_run: str, levels: str = "medium,high", max_outpu
     from maatik_engine import rules_experiment as rx
 
     lv = tuple(x.strip() for x in levels.split(",") if x.strip())
-    if not lv or set(lv) - {"low", "medium", "high"} or not 2000 <= max_output <= 64000 or not 0 < max_usd <= 2:
-        raise ValueError("bad levels, output cap or spending cap")
+    if not lv or set(lv) - {"low", "medium", "high"} or not 2000 <= max_output <= 64000 or not 0 < max_usd <= 2 \
+            or gemini_model not in ("gemini-4-neon", "gemini-helium"):
+        raise ValueError("bad levels, output cap, spending cap or Gemini model")
     if not os.environ.get("GEMINI_API_KEY"):
         raise ValueError("GEMINI_API_KEY is missing in the test site's secrets")
     volume.reload()
@@ -1426,15 +1427,72 @@ def neon_probe(slug: str, reuse_run: str, levels: str = "medium,high", max_outpu
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = DATA / "experiments" / "neon-probe" / f"{slug}-{stamp}"
     try:
-        return rx.neon_probe(reuse, out, levels=lv, max_output=max_output, max_usd=max_usd)
+        return rx.neon_probe(reuse, out, levels=lv, max_output=max_output, max_usd=max_usd, model=gemini_model)
     finally:
         volume.commit()
 
 
 @app.local_entrypoint()
 def run_neon_probe(slug: str, reuse_run: str, levels: str = "medium,high", max_output: int = 32000,
-                   max_usd: float = 1.0):
-    print(json.dumps(neon_probe.remote(slug, reuse_run, levels, max_output, max_usd), ensure_ascii=False, indent=1))
+                   max_usd: float = 1.0, gemini_model: str = "gemini-4-neon"):
+    print(json.dumps(neon_probe.remote(slug, reuse_run, levels, max_output, max_usd, gemini_model),
+                     ensure_ascii=False, indent=1))
+
+
+# Test site only: a whole manuscript page after page, each page proofread with what was learned
+# from the pages before it, its own mistakes included (maatik_engine/learning_run.py; the owner,
+# 21.12.2026). Gemini only. dry=True asks no AI: it prices the plan first.
+@app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=3 * 3600,
+              retries=0, secrets=[modal.Secret.from_name(GEMINI_SECRET_NAME)])
+def learning_run(slug: str, pages: str, runs: str, max_usd: float, max_output: int = 12000, workers: int = 4,
+                 dry: bool = True, previous_run_stopped: bool = False) -> dict:
+    import os
+
+    from maatik_engine import learning_run as lr
+    from maatik_engine import shared
+
+    page_list = [int(x) for x in pages.split(",") if x.strip()]
+    plan = lr.parse_runs(runs)
+    if not SLUG_RE.match(slug) or not page_list or not 0 < max_usd <= 10 or not 1 <= workers <= 8 \
+            or not 2000 <= max_output <= 64000:
+        raise ValueError("bad slug, pages, cap, workers or output cap")
+    if not dry and not os.environ.get("GEMINI_API_KEY"):
+        raise ValueError("GEMINI_API_KEY is missing in the test site's secrets")
+    volume.reload()
+    hit = shared.active_weights(SHARED, "general")
+    if not hit:
+        raise ValueError("no active general model in the test site")
+    root = DATA / "experiments" / "learning-run"
+    root.mkdir(parents=True, exist_ok=True)
+    if not dry and not previous_run_stopped:
+        for d in root.glob(f"{slug}-*"):
+            if not (d / "report.json").exists() and time.time() - d.stat().st_mtime < 3 * 3600:
+                raise RuntimeError(f"an unfinished run of {slug} started less than 3 hours ago; not starting again")
+    t0 = time.monotonic()
+    out = root / f"{slug}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    record = {"kind": "learning-run", "slug": slug, "pages": page_list, "runs": runs, "max_usd": max_usd,
+              "dry": dry, "out": str(out), "started_at": datetime.now(timezone.utc).isoformat()}
+    _start_run(slug, record)
+    try:
+        report = lr.run(_ms_dir(slug), Path(hit[0]), page_list, out, plan, max_usd=max_usd,
+                        max_output=max_output, workers=workers, dry=dry)
+        record.update(status="ok", report=report)
+    except Exception as e:  # noqa: BLE001
+        record.update(status="failed", error=str(e)[:2000])
+        raise
+    finally:
+        seconds = round(time.monotonic() - t0, 2)
+        record.update(seconds=seconds, estimated_usd=_estimate_usd(seconds, 4.0, 8192))
+        _log_run(slug, record)
+        volume.commit()
+    return record
+
+
+@app.local_entrypoint()
+def run_learning_run(slug: str, pages: str, runs: str, max_usd: float, max_output: int = 12000, workers: int = 4,
+                     dry: bool = True, previous_run_stopped: bool = False):
+    print(json.dumps(learning_run.remote(slug, pages, runs, max_usd, max_output, workers, dry, previous_run_stopped),
+                     ensure_ascii=False, indent=1))
 
 
 @app.function(image=proofread_image, cpu=0.25, memory=512, timeout=120, retries=0,
