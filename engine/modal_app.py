@@ -3326,6 +3326,26 @@ def api():
         return {d.name: (_read_json(d / "manuscript.json", {}) or {}) for d in sorted(root.iterdir())
                 if root.exists() and d.is_dir() and SLUG_RE.match(d.name)} if root.exists() else {}
 
+    @web.get("/v1/experiments/proofread")
+    def proofread_experiment(slug: str = "", set: str = "base"):
+        """What the AI proofreading experiments did, line by line (the test site's "ניסוי הגהה"
+        page). Reads the experiments' own files only; nothing is run or paid for."""
+        from maatik_engine import experiment_view as ev
+
+        fresh()
+        compare_root = DATA / "experiments" / "proofread-compare"
+        all_slugs = ev.slugs(compare_root, SILVER_ROOT)
+        if slug and not SLUG_RE.match(slug):
+            raise HTTPException(status_code=400, detail="bad slug")
+        if set not in ev.SETS:
+            raise HTTPException(status_code=400, detail="unknown set")
+        slug = slug or (all_slugs[-1] if all_slugs else "")
+        if not slug:
+            return {"slugs": [], "sets": ev.SETS, "lines": []}
+        out = ev.view(slug, set, compare_root, SILVER_ROOT)
+        manuscript = _read_json(_ms_dir(slug) / "manuscript.json", {}) or {}
+        return {**out, "slugs": all_slugs, "sets": ev.SETS, "name": manuscript.get("name") or manuscript.get("title")}
+
     @web.get("/v1/shared-models")
     def shared_models():
         """The general model and the script-type models: versions, scores, who may train them,

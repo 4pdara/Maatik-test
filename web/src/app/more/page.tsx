@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BookOpen, ChevronLeft, Cpu, LogOut, UserRound, Users } from "lucide-react";
+import { BookOpen, ChevronLeft, Cpu, FlaskConical, LogOut, UserRound, Users } from "lucide-react";
 import { SignInAgain } from "@/components/SignInAgain";
 import { TopBar } from "@/components/TopBar";
 import { currentUser } from "@/lib/auth-server";
@@ -31,6 +31,7 @@ export default async function More() {
         <nav className="grid border border-line bg-surface" aria-label="מסכים">
           {canTrain(user.role) && row("/models", <Cpu {...ICON} />, "מודלים", "המודל הכללי ומודלי סוגי הכתב")}
           {canManageUsers(user.role) && row("/users", <Users {...ICON} />, "משתמשים", "עובדים, תפקידים והזמנה בקישור")}
+          {row("/experiments", <FlaskConical {...ICON} />, "ניסוי הגהה", "מה ש-Neon ו-Claude תיקנו בכל שורה")}
           {row("/dictionary", <BookOpen {...ICON} />, "המילון", "מילים שהוספת, ומקורות המילון")}
           {row("/account", <UserRound {...ICON} />, "החשבון שלי", "שם תצוגה וסיסמה")}
         </nav>

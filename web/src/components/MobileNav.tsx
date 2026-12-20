@@ -28,7 +28,7 @@ function useTabs() {
     { href: "/quick", label: "תעתוק מהיר", icon: Zap, on: path.startsWith("/quick") },
     { href: proofHref, label: "הגהה", hint: last ? `הגהה: ${last.name}, עמוד ${last.page}` : "הגהה", icon: PenLine, on: /\/p\/\d+/.test(path) },
     { href: "/stats", label: "סטטיסטיקה", icon: ChartColumn, on: path.startsWith("/stats") },
-    { href: "/more", label: "עוד", icon: Ellipsis, on: ["/more", "/models", "/users", "/account", "/dictionary"].some((p) => path.startsWith(p)) },
+    { href: "/more", label: "עוד", icon: Ellipsis, on: ["/more", "/models", "/users", "/account", "/dictionary", "/experiments"].some((p) => path.startsWith(p)) },
   ];
   return { hidden, tabs };
 }
