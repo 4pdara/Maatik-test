@@ -126,16 +126,32 @@ def train_arms(ms_dir: Path, base_model: Path, gold: list[int], silver: list[int
         tp, img = _page(ms_dir, n)
         if tp["lines"]:
             test_files.append(_write_alto(tp, img, tmp / "test" / f"{n:04d}.xml"))
+    done = load_json(out_dir / "report.json", {}) or {}
     report = {"created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "gold_pages": gold, "validation_page": gold[-1], "silver_pages": silver, "test_pages": test,
               "settings": {"epochs": epochs, "lrate": 0.0001, "frozen_batchnorm": True, "device": device,
                            "start": "base model"},
               "silver": load_json(out_dir / "silver.json", {}), "arms": {}}
-    print("[train] measuring the base model", flush=True)
-    report["arms"]["base"] = {"test": evaluate(base_model, test_files, out_dir / "eval-base", threads)}
-    save_json(out_dir / "report.json", report)
+    # a stopped run keeps the arms it finished; only the missing ones are trained again
+    for name, arm in (done.get("arms") or {}).items():
+        if arm and arm.get("test"):
+            report["arms"][name] = arm
+    if "base" not in report["arms"]:
+        print("[train] measuring the base model", flush=True)
+        report["arms"]["base"] = {"test": evaluate(base_model, test_files, out_dir / "eval-base-run", threads)}
+        save_json(out_dir / "report.json", report)
     arms = {"gold": fit_gold, "gold_silver": fit_gold + silver_files, "gold_true": fit_gold + true_files}
+    stamp = datetime.now(timezone.utc).strftime("%H%M%S")
     for name, files in arms.items():
+        if name in report["arms"]:
+            print(f"[train] {name}: already measured", flush=True)
+            continue
+        partial = out_dir / "models" / name
+        if partial.exists():  # an arm a stopped run left half trained: kept aside, never overwritten
+            partial.rename(partial.with_name(f"{name}-stopped-{stamp}"))
+        for d in (out_dir / f"eval-{name}",):
+            if d.exists():
+                d.rename(d.with_name(f"{d.name}-stopped-{stamp}"))
         print(f"[train] {name}: {len(files)} pages", flush=True)
         t = time.monotonic()
         training = finetune(base_model, files, out_dir / "models" / name, fmt="alto", eval_files=val,

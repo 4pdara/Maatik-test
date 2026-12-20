@@ -1370,11 +1370,16 @@ def silver_train_arms(slug: str, stamp: str, gold: list[int], silver: list[int],
     from maatik_engine import silver_train as st
 
     volume.reload()
-    out = SILVER_ROOT / f"{slug}-{stamp}"
+    if not stamp:  # resume: the newest run that has its silver pages
+        runs = sorted(d for d in SILVER_ROOT.glob(f"{slug}-*") if (d / "silver.json").exists())
+        if not runs:
+            raise RuntimeError("no run with silver pages to resume")
+        out = runs[-1]
+    else:
+        out = SILVER_ROOT / f"{slug}-{stamp}"
     if not (out / "silver.json").exists():
         raise RuntimeError("no silver pages: run silver_prepare first")
-    if (out / "models").exists():
-        raise RuntimeError(f"{out.name} was already trained; not training again")
+    print(f"[train] run {out.name}", flush=True)
     t0 = time.monotonic()
     base = MODELS / DEFAULT_MODEL / BASE_MODELS[DEFAULT_MODEL]["filename"]
     try:
@@ -1388,10 +1393,15 @@ def silver_train_arms(slug: str, stamp: str, gold: list[int], silver: list[int],
 
 @app.local_entrypoint()
 def run_silver_experiment(slug: str, n_gold: int = 8, n_silver: int = 10, max_usd: float = 6.0,
-                          epochs: int = 8, plan_only: bool = True):
-    """For the silver-train workflow. With plan_only (the default) it only shows the pages."""
+                          epochs: int = 8, plan_only: bool = True, resume: bool = False):
+    """For the silver-train workflow. With plan_only (the default) it only shows the pages.
+    With resume it trains the arms still missing in the newest run, without calling Gemini."""
     plan = silver_plan.remote(slug, n_gold, n_silver)
     print(json.dumps({"plan": plan}, ensure_ascii=False, indent=1), flush=True)
+    if resume:
+        report = silver_train_arms.remote(slug, "", plan["gold"], plan["silver"], plan["test"], epochs)
+        print(json.dumps({"report": report}, ensure_ascii=False, indent=1), flush=True)
+        return
     if plan_only:
         return
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")

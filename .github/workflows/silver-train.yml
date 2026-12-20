@@ -11,6 +11,7 @@ on:
       max_usd: {type: string, default: "6", description: "Cap on the Gemini calls"}
       epochs: {type: string, default: "8"}
       plan_only: {type: boolean, default: true}
+      resume: {type: boolean, default: false, description: "Train the arms a stopped run left, without calling Gemini"}
 
 env:
   MODAL_ENVIRONMENT: maatik-test
@@ -37,7 +38,8 @@ jobs:
           MAX_USD: ${{ inputs.max_usd }}
           EPOCHS: ${{ inputs.epochs }}
           PLAN: ${{ inputs.plan_only && '--plan-only' || '--no-plan-only' }}
+          RESUME: ${{ inputs.resume && '--resume' || '--no-resume' }}
         run: |
           set -o pipefail
           modal run modal_app.py::run_silver_experiment --slug "$SLUG" --n-gold "$N_GOLD" --n-silver "$N_SILVER" \
-            --max-usd "$MAX_USD" --epochs "$EPOCHS" $PLAN 2>&1 | tee result.txt
+            --max-usd "$MAX_USD" --epochs "$EPOCHS" $PLAN $RESUME 2>&1 | tee result.txt
