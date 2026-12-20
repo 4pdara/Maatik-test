@@ -1,0 +1,24 @@
+name: count-all-prod
+
+# Read only, numbers and names only: every manuscript on the MAIN site with its approved
+# lines and pages (Modal client reads of volume maatik-data, no compute, nothing written).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4
+      - env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: python .github/scripts/count_all_prod.py
