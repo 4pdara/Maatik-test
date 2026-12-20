@@ -181,3 +181,13 @@ def test_gemini_b_run_uses_the_claude_package(tmp_path, monkeypatch):
         json.loads((first / "fixes-general-claude.json").read_text(encoding="utf-8"))
     with __import__("pytest").raises(ValueError):
         rx.run(ms, tmp_path / "m", [1], [2], tmp_path / "x", proofreader="gemini")
+    # Helium keeps its own name and price, so the page shows it beside Neon
+    asked.clear()
+    out_h = tmp_path / "helium"
+    rep = rx.run(ms, tmp_path / "m", [1], [2], out_h, efforts=("low",), workers=1, reuse_from=first,
+                 proofreader="gemini", gemini_model="gemini-helium")
+    assert asked == [("low", "gemini-helium", True)] and rx.pc.GEMINI["usd_per_mtok_out"] == 7.50
+    pr = rep["readings"]["general"]["proofreaders"]
+    assert "helium_rules_low" in pr and pr["helium_rules_low"]["label"] == "Helium עם כללים, חשיבה low"
+    assert (out_h / "fixes-general-helium_rules_low.json").exists()
+    rx.pc.set_gemini_model("gemini-4-neon")

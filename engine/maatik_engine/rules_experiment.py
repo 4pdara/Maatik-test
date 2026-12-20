@@ -136,6 +136,10 @@ def package_text(mistakes: dict, gloss: dict, own: list[dict]) -> str:
     return "\n".join(parts)
 
 
+GEMINI_TAGS = {"gemini-4-neon": "gemini", "gemini-helium": "helium"}
+GEMINI_LABELS = {"gemini-4-neon": "Neon", "gemini-helium": "Helium"}
+
+
 def _doubt_key(f: dict) -> tuple:
     return (f.get("line"), str(f.get("from") or "").strip(), str(f.get("to") or "").strip())
 
@@ -340,8 +344,10 @@ def run(ms_dir: Path, model: Path, learn: list[int], test: list[int], out_dir: P
         pc.set_gemini_model(gemini_model)
         pc.GEMINI["max_output_tokens"] = gemini_max_output
         pc.GEMINI["input_tokens_guess"] = 6000  # the request with the package is about 4,500
+    # each Gemini model keeps its own name, so the experiment page shows them side by side
+    tag = GEMINI_TAGS.get(gemini_model, gemini_model) if proofreader == "gemini" else proofreader
     for effort in efforts:
-        name = f"{proofreader}_rules_{effort}"
+        name = f"{tag}_rules_{effort}"
         every: list[dict] = []
         if proofreader == "gemini":
             pc.GEMINI["thinking_level"] = effort
@@ -384,7 +390,7 @@ def run(ms_dir: Path, model: Path, learn: list[int], test: list[int], out_dir: P
             k = by_kind.setdefault(x["kind"], {"right": 0, "harmful": 0, "neutral": 0, "not_applied": 0})
             k[x["verdict"]] += 1
         proofreaders[name] = {**res, **after, "by_kind": by_kind,
-                              "label": f"{'Neon' if proofreader == 'gemini' else 'Claude'} עם כללים, חשיבה {effort}",
+                              "label": f"{GEMINI_LABELS.get(gemini_model, gemini_model) if proofreader == 'gemini' else 'Claude'} עם כללים, חשיבה {effort}",
                               "without_gates": no_gates, "with_preticked": with_preticked, "doubts": by_gate, "effort": effort}
     a_keep.replace(a_file)
     for stray in (out_dir / "fixes-general-gemini.json",):

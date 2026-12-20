@@ -1,0 +1,33 @@
+name: gemini-model-info
+
+# What the Gemini API says about one model with the test site's key. Free: no tokens are used.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        type: string
+        default: "gemini-helium"
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4
+      - name: Only the test environment
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - working-directory: engine
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          case "$MODEL" in *[!a-z0-9.-]*) echo "bad model name"; exit 1;; esac
+          modal run modal_app.py::run_gemini_model_info --model "$MODEL"

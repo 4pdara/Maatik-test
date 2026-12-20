@@ -1335,7 +1335,8 @@ def run_proofread_compare(slug: str, readers: str = "base,general", proofreaders
               retries=0, secrets=[modal.Secret.from_name(ASSISTANT_SECRET_NAME), modal.Secret.from_name(GEMINI_SECRET_NAME)])
 def rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_usd: float = 5.0,
                      workers: int = 4, previous_run_stopped: bool = False, reuse_run: str = "",
-                     gates: bool = True, proofreader: str = "claude", gemini_max_output: int = 12000) -> dict:
+                     gates: bool = True, proofreader: str = "claude", gemini_max_output: int = 12000,
+                     gemini_model: str = "gemini-4-neon") -> dict:
     import os
 
     from maatik_engine import rules_experiment as rx
@@ -1353,8 +1354,9 @@ def rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_
         reuse = DATA / "experiments" / "proofread-compare" / reuse_run
         if not reuse_run.startswith(f"{slug}-") or "/" in reuse_run or not (reuse / "report.json").exists():
             raise ValueError("reuse_run is not a finished run of this manuscript")
-    if proofreader not in ("claude", "gemini") or not 2000 <= gemini_max_output <= 64000:
-        raise ValueError("bad proofreader or Gemini output cap")
+    if proofreader not in ("claude", "gemini") or not 2000 <= gemini_max_output <= 64000 \
+            or gemini_model not in ("gemini-4-neon", "gemini-helium"):
+        raise ValueError("bad proofreader, Gemini model or Gemini output cap")
     key = "GEMINI_API_KEY" if proofreader == "gemini" else "ANTHROPIC_API_KEY"
     if not os.environ.get(key):
         raise ValueError(f"{key} is missing in the test site's secrets")
@@ -1372,13 +1374,13 @@ def rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = root / f"{slug}-{stamp}"
     record = {"kind": "rules-experiment", "slug": slug, "learn": learn_pages, "test": test_pages, "effort": effort,
-              "reuse_run": reuse_run or None, "gates": gates, "proofreader": proofreader,
+              "reuse_run": reuse_run or None, "gates": gates, "proofreader": proofreader, "gemini_model": gemini_model,
               "out": str(out), "started_at": datetime.now(timezone.utc).isoformat()}
     _start_run(slug, record)
     try:
         report = rx.run(_ms_dir(slug), hit[0], learn_pages, test_pages, out, efforts=efforts, max_usd=max_usd,
                         workers=workers, reuse_from=reuse, gates_on=gates, proofreader=proofreader,
-                        gemini_max_output=gemini_max_output)
+                        gemini_max_output=gemini_max_output, gemini_model=gemini_model)
         record.update(status="ok", report=report)
     except Exception as e:  # noqa: BLE001
         record.update(status="failed", error=str(e)[:2000])
@@ -1394,10 +1396,11 @@ def rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_
 @app.local_entrypoint()
 def run_rules_experiment(slug: str, learn: str, test: str, effort: str = "low", max_usd: float = 5.0,
                          workers: int = 4, previous_run_stopped: bool = False, reuse_run: str = "",
-                         gates: bool = True, proofreader: str = "claude", gemini_max_output: int = 12000):
+                         gates: bool = True, proofreader: str = "claude", gemini_max_output: int = 12000,
+                         gemini_model: str = "gemini-4-neon"):
     """For the rules-experiment workflow: run it and print its report (numbers only)."""
     print(json.dumps(rules_experiment.remote(slug, learn, test, effort, max_usd, workers, previous_run_stopped,
-                                             reuse_run, gates, proofreader, gemini_max_output),
+                                             reuse_run, gates, proofreader, gemini_max_output, gemini_model),
                      ensure_ascii=False, indent=1))
 
 
@@ -1432,6 +1435,34 @@ def neon_probe(slug: str, reuse_run: str, levels: str = "medium,high", max_outpu
 def run_neon_probe(slug: str, reuse_run: str, levels: str = "medium,high", max_output: int = 32000,
                    max_usd: float = 1.0):
     print(json.dumps(neon_probe.remote(slug, reuse_run, levels, max_output, max_usd), ensure_ascii=False, indent=1))
+
+
+@app.function(image=proofread_image, cpu=0.25, memory=512, timeout=120, retries=0,
+              secrets=[modal.Secret.from_name(GEMINI_SECRET_NAME)])
+def gemini_model_info(model: str = "gemini-helium") -> dict:
+    """What the Gemini API says about a model with the test site's key (free: no tokens are
+    used). Only the model's own facts, never the key."""
+    import os
+    import urllib.error
+    import urllib.request
+
+    if not re.fullmatch(r"[a-z0-9.-]{3,60}", model):
+        raise ValueError("bad model name")
+    req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{model}",
+                                 headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            d = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return {"model": model, "http": e.code}
+    keep = ("name", "baseModelId", "version", "displayName", "inputTokenLimit", "outputTokenLimit",
+            "supportedGenerationMethods", "thinking", "temperature")
+    return {"model": model, "http": 200, **{k: d[k] for k in keep if k in d}}
+
+
+@app.local_entrypoint()
+def run_gemini_model_info(model: str = "gemini-helium"):
+    print(json.dumps(gemini_model_info.remote(model), ensure_ascii=False, indent=1))
 
 
 # Test site only, stage 2: training on lines Gemini proofread ("silver") against approved

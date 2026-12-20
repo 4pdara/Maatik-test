@@ -62,7 +62,8 @@ GEMINI = {"url": "https://generativelanguage.googleapis.com/v1beta/interactions"
 
 
 # Paid-tier prices per 1M tokens, ai.google.dev pricing read 19-20.12.2026 (flash: rates until 31.12.2026).
-GEMINI_PRICES = {"gemini-3.8-flash": (0.75, 3.75), "gemini-4-neon": (3.00, 15.00)}
+# per million tokens, thinking counted as output; gemini-helium from Google's announcement, 18.12.2026
+GEMINI_PRICES = {"gemini-3.8-flash": (0.75, 3.75), "gemini-4-neon": (3.00, 15.00), "gemini-helium": (1.50, 7.50)}
 
 
 def set_gemini_model(model: str) -> None:

@@ -42,7 +42,7 @@ on:
         type: string
         default: "claude"
       extra:
-        description: "workers=N gemini_max_output=N"
+        description: "workers=N gemini_max_output=N gemini_model=gemini-helium"
         type: string
         default: ""
 
@@ -85,8 +85,11 @@ jobs:
           EXTRA_FLAGS=""
           for kv in $EXTRA; do
             k="${kv%%=*}"; v="${kv#*=}"
-            case "$k" in workers|gemini_max_output) ;; *) echo "unknown option $k"; exit 1;; esac
-            case "$v" in ''|*[!0-9]*) echo "bad value for $k"; exit 1;; esac
+            case "$k" in
+              workers|gemini_max_output) case "$v" in ''|*[!0-9]*) echo "bad value for $k"; exit 1;; esac ;;
+              gemini_model) case "$v" in gemini-4-neon|gemini-helium) ;; *) echo "gemini_model: gemini-4-neon or gemini-helium"; exit 1;; esac ;;
+              *) echo "unknown option $k"; exit 1;;
+            esac
             EXTRA_FLAGS="$EXTRA_FLAGS --${k//_/-} $v"
           done
           modal run modal_app.py::run_rules_experiment --slug "$SLUG" --learn "$LEARN" --test "$TEST" \
