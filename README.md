@@ -8,6 +8,7 @@
 
 - מקור: 4pdara/maatik, הקומיט שבקובץ SOURCE. המאגר הראשי לא משתנה מכאן.
 - הכל נפרד מהייצור: Modal Environment בשם `maatik-test`, אפליקציות `maatik-test-engine` ו-`maatik-test-web`, volume בשם `maatik-test-data`, וסודות משלו.
+- להמשך העבודה בסשן אחר: [docs/HANDOFF.md](docs/HANDOFF.md).
 - התוכנית: [docs/maatik-test-plan.md](docs/maatik-test-plan.md). הפרומפט המתוקן לגמיני: [docs/gemini-prompt.md](docs/gemini-prompt.md).
 
 ## הפעלה ראשונה
