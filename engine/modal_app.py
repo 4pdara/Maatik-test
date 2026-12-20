@@ -1237,7 +1237,7 @@ proofread_image = image  # anthropic is in the main image (added for the test si
               secrets=[modal.Secret.from_name(ASSISTANT_SECRET_NAME), modal.Secret.from_name(GEMINI_SECRET_NAME)])
 def proofread_compare(slug: str, readers: str = "base,general", proofreaders: str = "gemini,claude",
                       max_usd: float = 5.0, gemini_thinking: str = "medium",
-                      gemini_model: str = "gemini-4-neon") -> dict:
+                      gemini_model: str = "gemini-4-neon", previous_run_stopped: bool = False) -> dict:
     """Read the approved lines of the test pages with each model and have each AI proofread
     each reading (maatik_engine/proofread_compare.py). The manuscript is not changed. The AI
     calls stop once max_usd is spent."""
@@ -1276,6 +1276,8 @@ def proofread_compare(slug: str, readers: str = "base,general", proofreaders: st
     # three hours stops it.
     root = DATA / "experiments" / "proofread-compare"
     for d in root.glob(f"{slug}-*"):
+        if previous_run_stopped:
+            break  # the owner's word, given when an earlier run was stopped by hand
         if not (d / "report.json").exists() and time.time() - d.stat().st_mtime < 3 * 3600:
             raise RuntimeError(f"an unfinished run of {slug} started less than 3 hours ago ({d.name}); not starting again")
     t0 = time.monotonic()
@@ -1300,9 +1302,11 @@ def proofread_compare(slug: str, readers: str = "base,general", proofreaders: st
 
 @app.local_entrypoint()
 def run_proofread_compare(slug: str, readers: str = "base,general", proofreaders: str = "gemini,claude",
-                          max_usd: float = 3.0, gemini_thinking: str = "medium", gemini_model: str = "gemini-4-neon"):
+                          max_usd: float = 3.0, gemini_thinking: str = "medium", gemini_model: str = "gemini-4-neon",
+                          previous_run_stopped: bool = False):
     """For the proofread-compare workflow: run the comparison and print its report."""
-    record = proofread_compare.remote(slug, readers, proofreaders, max_usd, gemini_thinking, gemini_model)
+    record = proofread_compare.remote(slug, readers, proofreaders, max_usd, gemini_thinking, gemini_model,
+                                      previous_run_stopped)
     print(json.dumps(record, ensure_ascii=False, indent=1))
 
 

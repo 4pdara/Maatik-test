@@ -26,6 +26,10 @@ on:
         description: "Gemini thinking level: low, medium, high"
         type: string
         default: "medium"
+      previous_run_stopped:
+        description: "An earlier unfinished run of this manuscript was stopped by hand"
+        type: boolean
+        default: false
       max_usd:
         description: "Stop the AI calls after this many dollars"
         type: string
@@ -59,7 +63,8 @@ jobs:
           MAX_USD: ${{ inputs.max_usd }}
           GEMINI_THINKING: ${{ inputs.gemini_thinking }}
           GEMINI_MODEL: ${{ inputs.gemini_model }}
+          STOPPED_FLAG: ${{ inputs.previous_run_stopped && '--previous-run-stopped' || '' }}
         run: |
           set -o pipefail
           modal run modal_app.py::run_proofread_compare --slug "$SLUG" --readers "$READERS" \
-            --proofreaders "$PROOFREADERS" --max-usd "$MAX_USD" --gemini-thinking "$GEMINI_THINKING" --gemini-model "$GEMINI_MODEL" 2>&1 | tee result.txt
+            --proofreaders "$PROOFREADERS" --max-usd "$MAX_USD" --gemini-thinking "$GEMINI_THINKING" --gemini-model "$GEMINI_MODEL" $STOPPED_FLAG 2>&1 | tee result.txt
