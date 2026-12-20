@@ -1233,9 +1233,11 @@ proofread_image = image  # anthropic is in the main image (added for the test si
 
 
 @app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=2 * 3600,
+              retries=0,
               secrets=[modal.Secret.from_name(ASSISTANT_SECRET_NAME), modal.Secret.from_name(GEMINI_SECRET_NAME)])
 def proofread_compare(slug: str, readers: str = "base,general", proofreaders: str = "gemini,claude",
-                      max_usd: float = 5.0, gemini_thinking: str = "medium") -> dict:
+                      max_usd: float = 5.0, gemini_thinking: str = "medium",
+                      gemini_model: str = "gemini-4-neon") -> dict:
     """Read the approved lines of the test pages with each model and have each AI proofread
     each reading (maatik_engine/proofread_compare.py). The manuscript is not changed. The AI
     calls stop once max_usd is spent."""
@@ -1249,6 +1251,9 @@ def proofread_compare(slug: str, readers: str = "base,general", proofreaders: st
     if gemini_thinking not in ("low", "medium", "high"):
         raise ValueError("bad gemini_thinking")
     os.environ["GEMINI_THINKING"] = gemini_thinking
+    if gemini_model not in ("gemini-4-neon", "gemini-3.8-flash"):
+        raise ValueError("bad gemini_model")
+    os.environ["GEMINI_MODEL"] = gemini_model
     if not names or set(names) - {"base", "general"} or not who or set(who) - {"gemini", "claude"} or not 0 < max_usd <= 20:
         raise ValueError("bad parameters")
     for p in who:
@@ -1266,9 +1271,16 @@ def proofread_compare(slug: str, readers: str = "base,general", proofreaders: st
             if not hit:
                 raise ValueError("no active general model in the test site")
             models[r] = hit[0]
+    # Never start again by itself: if Modal restarts this function (19.12.2026 it did, and the
+    # AI calls were paid twice), a run of the same manuscript without a report in the last
+    # three hours stops it.
+    root = DATA / "experiments" / "proofread-compare"
+    for d in root.glob(f"{slug}-*"):
+        if not (d / "report.json").exists() and time.time() - d.stat().st_mtime < 3 * 3600:
+            raise RuntimeError(f"an unfinished run of {slug} started less than 3 hours ago ({d.name}); not starting again")
     t0 = time.monotonic()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    out = DATA / "experiments" / "proofread-compare" / f"{slug}-{stamp}"
+    out = root / f"{slug}-{stamp}"
     record = {"kind": "proofread-compare", "slug": slug, "readers": names, "proofreaders": who,
               "out": str(out), "started_at": datetime.now(timezone.utc).isoformat()}
     _start_run(slug, record)
@@ -1288,9 +1300,9 @@ def proofread_compare(slug: str, readers: str = "base,general", proofreaders: st
 
 @app.local_entrypoint()
 def run_proofread_compare(slug: str, readers: str = "base,general", proofreaders: str = "gemini,claude",
-                          max_usd: float = 3.0, gemini_thinking: str = "medium"):
+                          max_usd: float = 3.0, gemini_thinking: str = "medium", gemini_model: str = "gemini-4-neon"):
     """For the proofread-compare workflow: run the comparison and print its report."""
-    record = proofread_compare.remote(slug, readers, proofreaders, max_usd, gemini_thinking)
+    record = proofread_compare.remote(slug, readers, proofreaders, max_usd, gemini_thinking, gemini_model)
     print(json.dumps(record, ensure_ascii=False, indent=1))
 
 

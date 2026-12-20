@@ -36,3 +36,20 @@ def test_gemini_tokens_and_texts():
     assert (tin, tout) == (1200, 800)
     assert pc._gemini_tokens(reply) == (1200, 800)
     assert pc._gemini_texts(reply, []) == ["{\"fixes\": []}"]
+
+
+def test_cap_reserves_worst_case(tmp_path):
+    calls = []
+
+    def fake(img, band):
+        calls.append(1)
+        return [], {}, "Gemini TimeoutError"  # no answer: stays counted at its worst
+
+    pages = [(1, {"lines": [{"id": f"l_{i:012x}", "order": i, "baseline": [[0, 0], [5, 0]], "text": "א"}
+                            for i in range(30)]}, tmp_path / "x.jpg")]
+    hyp = {f"l_{i:012x}": "א" for i in range(30)}
+    spent = {"usd": 0.0}
+    worst = pc.worst_cost("gemini")
+    out = pc._proofread("gemini", fake, "base", pages, hyp, hyp, tmp_path, 2, spent, worst * 3)
+    assert out["stopped_at_cap"] and len(calls) == 2
+    assert abs(spent["usd"] - 2 * worst) < 1e-9

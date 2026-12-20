@@ -18,6 +18,10 @@ on:
         description: "Proofreaders: gemini, claude"
         type: string
         default: "gemini,claude"
+      gemini_model:
+        description: "Gemini model: gemini-4-neon or gemini-3.8-flash"
+        type: string
+        default: "gemini-4-neon"
       gemini_thinking:
         description: "Gemini thinking level: low, medium, high"
         type: string
@@ -26,6 +30,7 @@ on:
         description: "Stop the AI calls after this many dollars"
         type: string
         default: "3"
+      # The cap reserves each request's worst case before sending it.
 
 env:
   MODAL_ENVIRONMENT: maatik-test
@@ -53,7 +58,8 @@ jobs:
           PROOFREADERS: ${{ inputs.proofreaders }}
           MAX_USD: ${{ inputs.max_usd }}
           GEMINI_THINKING: ${{ inputs.gemini_thinking }}
+          GEMINI_MODEL: ${{ inputs.gemini_model }}
         run: |
           set -o pipefail
           modal run modal_app.py::run_proofread_compare --slug "$SLUG" --readers "$READERS" \
-            --proofreaders "$PROOFREADERS" --max-usd "$MAX_USD" --gemini-thinking "$GEMINI_THINKING" 2>&1 | tee result.txt
+            --proofreaders "$PROOFREADERS" --max-usd "$MAX_USD" --gemini-thinking "$GEMINI_THINKING" --gemini-model "$GEMINI_MODEL" 2>&1 | tee result.txt
