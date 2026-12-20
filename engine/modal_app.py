@@ -1285,7 +1285,7 @@ def proofread_compare(slug: str, readers: str = "base,general", proofreaders: st
               "out": str(out), "started_at": datetime.now(timezone.utc).isoformat()}
     _start_run(slug, record)
     try:
-        report = pc.run(_ms_dir(slug), models, who, out, threads=3, workers=8, max_usd=max_usd)
+        report = pc.run(_ms_dir(slug), models, who, out, threads=3, workers=4, max_usd=max_usd)
         record.update(status="ok", report=report)
     except Exception as e:  # noqa: BLE001
         record.update(status="failed", error=str(e)[:2000])
