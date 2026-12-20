@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import { SignInAgain } from "@/components/SignInAgain";
 import { TopBar } from "@/components/TopBar";
 import { currentUser } from "@/lib/auth-server";
@@ -17,8 +18,9 @@ type Counts = Partial<Record<Verdict, number>>;
 interface Run {
   run: string; model: string | null; after: Score | null; verdicts: Counts | null; usd: number | null; answered_lines: number | null;
   label?: string | null; doubts?: Record<string, Counts> | null; without_gates?: { after: Score; verdicts: Counts } | null;
+  with_preticked?: { after: Score; verdicts: Counts } | null;
 }
-interface Doubt extends Fix { gate: string }
+interface Doubt extends Fix { gate: string; preticked?: boolean }
 interface Line {
   page: number; line_id: string; order: number; box: [number, number, number, number]; page_size: [number, number];
   approved: string; engine: string; ai: Record<string, { text: string; fixes: Fix[]; doubts?: Doubt[] }>;
@@ -158,8 +160,10 @@ export default async function Experiments({ searchParams }: { searchParams: Prom
                     </tr>
                     {ais.map((p) => {
                       const r = runs[p];
+                      const t = r.with_preticked;
                       return (
-                        <tr key={p}>
+                        <Fragment key={p}>
+                        <tr>
                           <td className="font-medium">אחרי {aiName(p, r)}</td>
                           <td>{pct(r.after?.cer)}</td><td>{pct(r.after?.wer)}</td>
                           <td>{r.verdicts?.right ?? 0}</td>
@@ -169,6 +173,17 @@ export default async function Experiments({ searchParams }: { searchParams: Prom
                           <td>{r.usd != null ? `${r.usd.toFixed(2)}$` : "—"}</td>
                           <td className="text-[14px] text-muted" dir="ltr">{r.model ?? "—"}</td>
                         </tr>
+                        {t && (
+                          <tr className="text-muted">
+                            <td>עם הספקות המסומנים מראש</td>
+                            <td>{pct(t.after?.cer)}</td><td>{pct(t.after?.wer)}</td>
+                            <td>{t.verdicts?.right ?? 0}</td>
+                            <td className={(t.verdicts?.harmful ?? 0) > 0 ? "text-danger" : ""}>{t.verdicts?.harmful ?? 0}</td>
+                            <td>{t.verdicts?.neutral ?? 0}</td>
+                            <td colSpan={3}>אם לא מבטלים אף ספק מסומן</td>
+                          </tr>
+                        )}
+                        </Fragment>
                       );
                     })}
                   </tbody>
@@ -237,7 +252,7 @@ export default async function Experiments({ searchParams }: { searchParams: Prom
                               <ul className="m-0 grid list-none gap-1 p-0" aria-label="ספקות שלא נלקחו">
                                 {a.doubts!.map((f, i) => (
                                   <li key={i} className="flex flex-wrap items-baseline gap-x-2 text-[15px] text-muted">
-                                    <span className="chip chip-test">ספק</span>
+                                    <span className={f.preticked ? "chip chip-ok" : "chip chip-test"}>{f.preticked ? "ספק מסומן מראש" : "ספק"}</span>
                                     <span className="font-text" dir="rtl">
                                       <span className="xp-from">{f.from || "(ריק)"}</span>{" ← "}<span className="xp-to">{f.to || "(ריק)"}</span>
                                     </span>

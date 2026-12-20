@@ -30,3 +30,21 @@ def test_threshold_and_gates():
     assert fg.words_touched("א ב ג", "ב ג") == [1, 2]
     g2 = fg.Gates(score_over=1.0, score=lambda lid, t: 5.0 if "לעיל" in t else 1.0)
     assert g2.why({"line_id": "l1", "from": "דעיל", "to": "לעיל", "kind": "letter"}, "דעיל אמר") == "engine_score"
+
+
+def test_engine_score_doubts_are_preticked():
+    g = fg.Gates(score_over=1.0, score=lambda lid, t: 5.0 if "לעיל" in t else 1.0)
+    keep, held = g.split([{"line_id": "l1", "from": "דעיל", "to": "לעיל", "kind": "letter"},
+                          {"line_id": "l1", "from": 'י"א', "to": 'י"ב', "kind": "letter"}], {"l1": 'דעיל אמר י"א'})
+    assert keep == []
+    assert [(h["gate"], h["preticked"]) for h in held] == [("engine_score", True), ("number", False)]
+
+
+def test_view_scores_preticked_doubts():
+    from maatik_engine import experiment_view as ev
+
+    lines = [{"line_id": "l1", "engine": "דעיל אמד", "approved": "לעיל אמר"}]
+    fixes = {"l1": [{"from": "אמד", "to": "אמר", "verdict": "right"}]}
+    doubts = {"l1": [{"from": "דעיל", "to": "לעיל", "preticked": True}, {"from": "אמר", "to": "אמו", "preticked": False}]}
+    r = ev._with_preticked(lines, fixes, doubts)
+    assert r["after"]["cer"] == 0 and r["verdicts"]["right"] == 2

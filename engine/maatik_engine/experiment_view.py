@@ -14,6 +14,7 @@ from pathlib import Path
 from . import pagejson as pj
 from .calibrate import _texts_by_line_id
 from .metrics import score
+from . import fix_gates as fg
 
 PROOFREADERS = ("gemini", "claude", "claude_rules")  # this order first, then any other
 SETS = {
@@ -110,6 +111,21 @@ def _ai(fixes: list[dict], engine: str) -> dict:
     return {"text": text, "fixes": shown}
 
 
+def _with_preticked(lines: list[dict], fixes: dict[str, list], doubts: dict[str, list]) -> dict:
+    """The score if the person takes every correction and every doubt shown ticked."""
+    from .proofread_compare import apply_fixes
+
+    pairs, verdicts = [], {"right": 0, "harmful": 0, "neutral": 0, "not_applied": 0}
+    for l in lines:
+        fs = [f for f in fixes.get(l["line_id"], []) if f.get("verdict") != "not_applied"]
+        fs += [f for f in doubts.get(l["line_id"], []) if f.get("preticked")]
+        text, judged = apply_fixes(l["engine"], l["approved"], fs)
+        for j in judged:
+            verdicts[j["verdict"]] += 1
+        pairs.append((text, l["approved"]))
+    return {"after": score(pairs), "fixes": sum(verdicts.values()), "verdicts": verdicts}
+
+
 def view(slug: str, set_key: str, compare_root: Path, silver_root: Path) -> dict:
     """The lines of one reading, each with the engine's text, the approved text and each AI's
     corrections with their verdict (right / harmful / neutral / not_applied)."""
@@ -149,8 +165,11 @@ def view(slug: str, set_key: str, compare_root: Path, silver_root: Path) -> dict
             runs[pname] = {"run": d.name, "model": _model_label(report, pname), "after": res.get("after"),
                            "verdicts": res.get("verdicts"), "usd": res.get("usd"),
                            "answered_lines": res.get("answered_lines"), "label": res.get("label"),
-                           "doubts": res.get("doubts"), "without_gates": res.get("without_gates")}
+                           "doubts": res.get("doubts"), "without_gates": res.get("without_gates"),
+                           "with_preticked": res.get("with_preticked")}
             for f in _load(d / f"doubts-{set_key}-{pname}.json", []):
+                # runs from before the owner's pick (20.12.2026) carry no mark: the gate tells
+                f = {**f, "preticked": f.get("preticked", f.get("gate") in fg.PRETICKED)}
                 doubts_by.setdefault(pname, {}).setdefault(f["line_id"], []).append(f)
             raw = raw or report["readings"][set_key].get("raw")
             if work is None and (d / "work" / f"read-{set_key}").exists():
@@ -164,8 +183,12 @@ def view(slug: str, set_key: str, compare_root: Path, silver_root: Path) -> dict
     for l in lines:
         l["engine"] = hyp.get(l["line_id"], "")
         l["ai"] = {p: {**_ai(fixes_by[p].get(l["line_id"], []), l["engine"]),
-                       "doubts": [{k: f.get(k) for k in ("from", "to", "kind", "why", "verdict", "gate")}
+                       "doubts": [{k: f.get(k) for k in ("from", "to", "kind", "why", "verdict", "gate", "preticked")}
                                   for f in doubts_by.get(p, {}).get(l["line_id"], [])]} for p in runs}
+    # for a run that has doubts shown ticked and no figure for them yet, work it out here
+    for p, r in runs.items():
+        if r.get("with_preticked") is None and any(f.get("preticked") for fs in doubts_by.get(p, {}).values() for f in fs):
+            r["with_preticked"] = _with_preticked(lines, fixes_by[p], doubts_by[p])
     if raw is None and lines:
         raw = score([(l["engine"], l["approved"]) for l in lines])
     return {"slug": slug, "set": set_key, "label": SETS[set_key], "raw": raw, "runs": runs,

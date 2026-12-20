@@ -44,6 +44,10 @@ jobs:
                   fixes = [f for l in lines for f in l["ai"][p]["fixes"]]
                   print("  ", p, r["run"][-16:], "answered", r["answered_lines"], "verdicts", r["verdicts"],
                         "fixes_in_lines", len(fixes), "after_cer", (r.get("after") or {}).get("cer"))
+                  wp = r.get("with_preticked")
+                  if wp:
+                      ticked = sum(1 for l in lines for f in l["ai"][p].get("doubts", []) if f.get("preticked"))
+                      print("     with_preticked", wp["after"]["cer"], wp["after"]["wer"], wp["verdicts"], "preticked_in_lines", ticked)
           PY
           code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 https://pdara-maatik-test--maatik-test-web.us-east.modal.run/experiments || echo fail)
           echo "web /experiments -> $code"

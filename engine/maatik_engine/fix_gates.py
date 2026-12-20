@@ -15,6 +15,10 @@ Gates, each with the name it leaves on the doubt:
 - "engine_score" the engine's model finds the corrected line much less likely for the line image
                 than the line as read, by more than a threshold found on the learning pages.
 Corrections that only move a space or quote marks (review.mechanical) pass the letter gates.
+
+A doubt from a gate in PRETICKED is shown already ticked: the person only unticks the few that are
+wrong (the owner's pick, 20.12.2026, for the engine's score: on Opus at high effort it stopped 36
+right corrections and 3 harmful ones). It is still a doubt: nothing goes in without the person.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ _LETTER_VALUE = {c: v for c, v in zip("אבגדהוזחטיכלמנסעפצקר�
                                      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400])}
 _LETTER_VALUE.update({"ך": 20, "ם": 40, "ן": 50, "ף": 80, "ץ": 90})
 _QUOTE = re.compile("[\"'״׳]")
+PRETICKED = {"engine_score"}
 
 
 def _dist(a: str, b: str) -> int:
@@ -156,7 +161,7 @@ class Gates:
         for f in fixes:
             g = self.why(f, line_text.get(f["line_id"], ""))
             if g:
-                held.append({**f, "gate": g})
+                held.append({**f, "gate": g, "preticked": g in PRETICKED})
             else:
                 keep.append(f)
         return keep, held

@@ -353,6 +353,8 @@ def run(ms_dir: Path, model: Path, learn: list[int], test: list[int], out_dir: P
         keep, held = (gates.split(every, t_hyp) if gates_on else
                       ([f for f in every if not f.get("doubt")], [{**f, "gate": "ai_doubt"} for f in every if f.get("doubt")]))
         judged, after = _judge(keep, t_hyp, t_ref)
+        # what the person gets if they untick none of the doubts shown ticked
+        _, with_preticked = _judge(keep + [f for f in held if f.get("preticked")], t_hyp, t_ref)
         (out_dir / f"fixes-general-{name}.json").write_text(json.dumps(judged, ensure_ascii=False, indent=1), encoding="utf-8")
         doubts = [{**f, "verdict": _verdict_alone(f, t_hyp, t_ref)} for f in held]
         (out_dir / f"doubts-general-{name}.json").write_text(json.dumps(doubts, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -365,7 +367,7 @@ def run(ms_dir: Path, model: Path, learn: list[int], test: list[int], out_dir: P
             k = by_kind.setdefault(x["kind"], {"right": 0, "harmful": 0, "neutral": 0, "not_applied": 0})
             k[x["verdict"]] += 1
         proofreaders[name] = {**res, **after, "by_kind": by_kind, "label": f"Claude עם כללים, חשיבה {effort}",
-                              "without_gates": no_gates, "doubts": by_gate, "effort": effort}
+                              "without_gates": no_gates, "with_preticked": with_preticked, "doubts": by_gate, "effort": effort}
     a_keep.replace(a_file)
 
     report = {"manuscript": ms_dir.name, "kind": "rules-experiment", "learn_pages": learn, "test_pages": test,
