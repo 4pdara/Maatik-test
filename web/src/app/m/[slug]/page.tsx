@@ -64,6 +64,7 @@ export default async function ManuscriptPage({ params }: { params: Promise<{ slu
               menu={<>
                 <ManuscriptActions slug={slug} unrecognized={unrecognized} canAiAll={canRunCostly(user.role)} />
                 <a className="btn" href={`/m/${slug}/errors`}>איפה המודל טועה, אות אחרי אות</a>
+                <a className="btn" href={`/m/${slug}/learning`}>מה ה-AI למד על כתב היד</a>
                 {canRunCostly(user.role) && <DoubtRun slug={slug} pages={pages.filter((p) => p.recognized).length} />}
               </>} />
       <FreshOnReturn id={`ms:${slug}`} />
@@ -112,6 +113,7 @@ export default async function ManuscriptPage({ params }: { params: Promise<{ slu
               <><span className="num font-text text-[30px] leading-9 text-muted phone:text-[22px] phone:leading-7">—</span><span className="eyebrow phone:hidden">עוד אין מדידה: אשר שורות בעמודי האימון ולחץ "שפר את המודל".</span></>
             )}
             <a className="link w-fit text-[15px] phone:hidden" href={`/m/${slug}/errors`}>איפה המודל טועה, אות אחרי אות</a>
+            <a className="link w-fit text-[15px] phone:hidden" href={`/m/${slug}/learning`}>מה ה-AI למד על כתב היד</a>
           </div>
           <div className="grid content-start gap-1 border border-line bg-surface px-4 py-3.5 phone:px-2.5 phone:py-2.5">
             <span className="eyebrow phone:text-[14px] phone:leading-5">סימון ספק</span>

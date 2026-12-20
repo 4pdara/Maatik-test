@@ -200,10 +200,23 @@ export const removeFromDictionary = (word: string) =>
 export type ReviewItem = {
   id: string; line_id: string; line_no: number | null; from: string; to: string; kind: string; kind_label: string;
   why: string; mechanical: boolean; status: "applied" | "suggested" | "accepted" | "rejected"; approved_line: boolean;
+  /** Test site: a correction a code gate stopped, offered as a doubt (gate = why); the
+   *  image-fit check's doubts come ticked (preticked). */
+  doubt?: boolean; gate?: string; preticked?: boolean;
 };
 export type Review = {
   at: string; by: string | null; model: string; bands: number; errors: string[]; usd: number; revision: number;
   items: ReviewItem[]; lines: { line_no: number; id: string; text: string; engine_text: string; status: string }[];
+};
+/** What the AI check learns about a manuscript (engine/maatik_engine/learning.py). */
+export type Learning = {
+  name: string; model: string; score_over: number; updated_at: string;
+  approved_lines: number; compared_lines: number; reviews: number; vocab_words: number;
+  engine_mistakes: { letters: [string, string, number][]; words: [string, string, number][] };
+  glossary: { abbreviations: [string, number][]; words: [string, number][] };
+  own_mistakes: { from: string; to: string; approved: string; why: string }[];
+  decisions: Record<string, { right: number; harmful: number }>;
+  kinds_off: string[];
 };
 export const startReview = (slug: string, page: number) =>
   call<{ job_id: string }>(`v1/manuscripts/${slug}/pages/${page}/review`, { method: "POST" });

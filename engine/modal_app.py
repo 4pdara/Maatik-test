@@ -236,6 +236,19 @@ def _approved_index() -> dict:
     return index if index is not None else _approved_rebuild()
 
 
+def _learning_refresh(slug: str) -> None:
+    """The manuscript's three lists for the AI check (maatik_engine/learning.py) built again from
+    its approved lines and the AI's earlier checks. A failure never fails the save that called it:
+    the next save, or the next AI check, builds them again. The caller commits the volume."""
+    from maatik_engine import learning as ln
+
+    try:
+        if _ms_dir(slug).exists():
+            ln.refresh(_ms_dir(slug))
+    except Exception as e:  # noqa: BLE001
+        print(json.dumps({"learning_refresh_failed": type(e).__name__, "slug": slug}))
+
+
 def _approved_refresh(slug: str, page: int | None = None) -> None:
     """After a page was saved, deleted or restored: its entry made again from the page as it is
     now (a whole manuscript's entries dropped when page is None and the manuscript is gone).
@@ -1747,25 +1760,54 @@ def _review_dir(slug: str) -> Path:
     return _ms_dir(slug) / "reviews"
 
 
-@app.function(image=assistant_image, volumes={DATA.as_posix(): volume},
-              secrets=[modal.Secret.from_name(ASSISTANT_SECRET_NAME)], cpu=1.0, memory=2048, timeout=600)
+REVIEW_MODEL = "gemini-4-neon (חשיבה low) + כללים ורשימות"
+
+
+def _page_scorer(slug: str, pg: dict, work: Path):
+    """The engine's score of a line's text under the active general model (the image-fit check),
+    or None when the model or kraken does not allow it (that gate is then off)."""
+    from maatik_engine import pagejson as pj
+    from maatik_engine import rules_experiment as rx
+
+    hit = shared.active_weights(SHARED, "general")
+    if not hit:
+        return None
+    work.mkdir(parents=True, exist_ok=True)
+    img = _page_dir(slug) / pg["image"]["file"]
+    link = work / pg["image"]["file"]
+    if not link.exists():
+        link.symlink_to(img)
+    alto = work / f"{Path(pg['image']['file']).stem}.xml"
+    alto.write_text(pj.to_alto(pg), encoding="utf-8")
+    scorer, err = rx.engine_scorer(Path(hit[0]), [alto])
+    if err:
+        print(json.dumps({"engine_score_off": err[:200]}))
+    return scorer
+
+
+@app.function(image=proofread_image, volumes={DATA.as_posix(): volume},
+              secrets=[modal.Secret.from_name(ASSISTANT_SECRET_NAME), modal.Secret.from_name(GEMINI_SECRET_NAME)],
+              cpu=2.0, memory=4096, timeout=900, retries=0)
 def review_page(slug: str, page: int, asked_by: str | None = None) -> dict:
-    """AI review of one page (maatik_engine/review.py): Claude checks every line against the
-    scan; every correction is offered (none goes in by itself, the owner, 15.12.2026), the clear
-    ones (only a space or quote marks moved) marked as such. The review is kept in reviews/NNNN.json. Counts in
-    the assistant's monthly cap and usage log."""
+    """AI review of one page, test site (the owner, 20.12.2026): Gemini Neon with low thinking,
+    the owner's rules and the manuscript's three lists (maatik_engine/learning.py, built again
+    from the approvals first), then the code gates: what a gate stops is offered as a doubt, and
+    the image-fit check's doubts are offered ticked. Every correction is offered (none goes in by
+    itself, the owner, 15.12.2026). Kept in reviews/NNNN.json. Counts in the assistant's monthly
+    cap and usage log."""
     import copy
     import os
+    import tempfile
 
     from maatik_engine import assistant as asst
-    from maatik_engine import review as rv
+    from maatik_engine import learning as ln
 
     volume.reload()
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        return {"error": "לא הוגדר מפתח של Claude למנוע."}
+    if not os.environ.get("GEMINI_API_KEY"):
+        return {"error": "לא הוגדר מפתח של Gemini לאתר הבדיקה."}
     spent = asst.month_spent(ASSISTANT_USAGE)
     if spent >= asst.CAP_USD:
-        return {"error": f"הגעת לתקרה החודשית של Claude ({asst.CAP_USD:.0f}$). אפשר להמשיך בתחילת החודש הבא.",
+        return {"error": f"הגעת לתקרה החודשית של בדיקות ה-AI ({asst.CAP_USD:.0f}$). אפשר להמשיך בתחילת החודש הבא.",
                 "month_usd": spent, "cap_usd": asst.CAP_USD}
     path = _page_dir(slug) / f"{page:04d}.json"
     pg = _read_json(path)
@@ -1774,14 +1816,17 @@ def review_page(slug: str, page: int, asked_by: str | None = None) -> dict:
     t0 = time.monotonic()
     error, review = None, None
     try:
-        review, _ = rv.run(copy.deepcopy(pg), _page_dir(slug) / pg["image"]["file"], asked_by)
+        with tempfile.TemporaryDirectory() as tmp:
+            scorer = _page_scorer(slug, pg, Path(tmp))
+            review, _ = ln.run_review(copy.deepcopy(pg), _page_dir(slug) / pg["image"]["file"], _ms_dir(slug),
+                                      asked_by, scorer=scorer)
     except Exception as e:  # noqa: BLE001 - a Hebrew message for the owner
         error = str(e) if isinstance(e, RuntimeError) else f"הבדיקה נכשלה: {type(e).__name__}"
     usd = (review or {}).get("usd", 0.0)
     row = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "kind": "review", "slug": slug, "page": page,
            "by": asked_by, "seconds": round(time.monotonic() - t0, 1), "usd": usd,
            "input_tokens": (review or {}).get("input_tokens"), "output_tokens": (review or {}).get("output_tokens"),
-           "model": rv.MODEL, "error": error}
+           "model": REVIEW_MODEL, "error": error}
     _log_run("", row, path=ASSISTANT_USAGE)
     _log_run(slug, row)
     if error:
@@ -2900,6 +2945,23 @@ def api():
         volume.commit()
         return {"pages": len(index["pages"]), "words": len(aw.known(index)), "built_at": index["built_at"]}
 
+    @web.get("/v1/manuscripts/{slug}/learning")
+    def get_learning(slug: str):
+        """What the AI check learns about this manuscript (maatik_engine/learning.py): the engine's
+        usual mistakes, the glossary and the AI's own mistakes, as last built after an approval;
+        built now, without saving, when no approval has built them yet."""
+        from maatik_engine import learning as ln
+
+        check_slug(slug)
+        fresh()
+        d = _ms_dir(slug)
+        if not d.exists():
+            raise HTTPException(status_code=404, detail="no such manuscript")
+        data = _read_json(d / ln.LEARN_DIR / "lists.json") or ln.build(d)
+        meta = _read_json(d / "manuscript.json") or {}
+        return {**data, "name": meta.get("name") or slug, "model": REVIEW_MODEL,
+                "score_over": ln.SITE_SCORE_OVER}
+
     @web.get("/v1/manuscripts/{slug}/error-report")
     def get_error_report(slug: str):
         """The last report of where the model goes wrong (see error_report), or 404."""
@@ -3073,6 +3135,7 @@ def api():
             raise HTTPException(status_code=404, detail="אין עמוד כזה")
         log(request, "page_delete", slug=slug, page=page)
         _approved_refresh(slug, page)
+        _learning_refresh(slug)
         volume.commit()
         return entry
 
@@ -3091,6 +3154,7 @@ def api():
             raise HTTPException(status_code=409, detail="כבר יש עמוד במספר הזה, ולכן לא שוחזר")
         log(request, "page_restore", slug=slug, page=page)
         _approved_refresh(slug, page)
+        _learning_refresh(slug)
         volume.commit()
         return entry
 
@@ -3376,6 +3440,8 @@ def api():
             known_words = _doubt.known_forms(body, _dictionary_words(slug))
         except Exception as e:  # noqa: BLE001
             print(json.dumps({"approved_words_failed": type(e).__name__, "slug": slug, "page": page}))
+        # Test site (the owner, 20.12.2026): every approval updates what the AI check learns.
+        _learning_refresh(slug)
         volume.commit()
         return {"revision": body["revision"], **({"known_words": known_words} if known_words is not None else {})}
 
@@ -3830,7 +3896,7 @@ def api():
             "based_on_pages": len(sample), "basis": basis,
             "month_usd": month_usd, "cap_usd": asst.CAP_USD, "remaining_usd": remaining_usd,
             "over_cap": bool(est_usd is not None and est_usd > remaining_usd),
-            "model": rv.MODEL, "effort": rv.EFFORT,
+            "model": REVIEW_MODEL, "effort": "low",
         }
 
     def _review_batch_status(slug: str) -> dict | None:
@@ -3922,7 +3988,7 @@ def api():
         if not (_page_dir(slug) / f"{page:04d}.json").exists():
             raise HTTPException(status_code=404, detail="העמוד עוד לא זוהה.")
         if asst.month_spent(ASSISTANT_USAGE) >= asst.CAP_USD:
-            raise HTTPException(status_code=409, detail=f"הגעת לתקרה החודשית של Claude ({asst.CAP_USD:.0f}$).")
+            raise HTTPException(status_code=409, detail=f"הגעת לתקרה החודשית של בדיקות ה-AI ({asst.CAP_USD:.0f}$).")
         call = review_page.spawn(slug, page, name)
         log(request, "ai_review", slug=slug, page=page)
         return {"job_id": call.object_id}
@@ -3965,6 +4031,7 @@ def api():
         _write_json(rev_path, review)
         log(request, "ai_review_decide", slug=slug, page=page, accepted=result["accepted"], undone=result["undone"],
             rejected=result["rejected"])
+        _learning_refresh(slug)  # a correction turned down goes into the AI's own mistakes
         volume.commit()
         return {"page_json": pg, "review": review, "result": result}
 

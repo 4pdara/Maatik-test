@@ -11,9 +11,23 @@ import { findWords, spanBox } from "./doubt";
 const ICON = { size: 18, strokeWidth: 1.5 } as const;
 type Box = [number, number, number, number];
 
+/** Why a code gate held a correction back as a doubt (engine/maatik_engine/fix_gates.py). */
+const GATE: Record<string, string> = {
+  ai_doubt: "ה-AI עצמו לא בטוח",
+  big_change: "משנה יותר מחצי האותיות",
+  number: "נוגע במספר או במראה מקום",
+  dictionary: "מחליף מילה שכבר אושרה בכתב היד במילה שלא",
+  kind_off: "סוג תיקון שנדחה הרבה בכתב היד הזה",
+  engine_sure: "המנוע בטוח במילה",
+  engine_score: "המנוע מוצא שהתיקון לא מתאים לתמונה",
+};
+/** Comes ticked: a clear one (only a space or quote marks moved) that no gate held, or a doubt
+ *  of the image-fit check (the owner's pick, 20.12.2026). Never on an approved line. */
+const ticked = (i: ReviewItem) => i.status === "suggested" && !i.approved_line && (i.preticked || (i.mechanical && !i.doubt));
+
 /** The AI review of a page (engine/maatik_engine/review.py), as a comparison table made before
- *  anything goes in (the owner, 15.12.2026): for each place Claude reads otherwise, the word in
- *  the scan, what our model read (before), what Claude reads (after), the kind of mistake, and
+ *  anything goes in (the owner, 15.12.2026): for each place the AI reads otherwise, the word in
+ *  the scan, what our model read (before), what the AI reads (after), the kind of mistake, and
  *  the whole line of the scan under it with the word underlined. Nothing goes into the page by
  *  itself: the clear ones (only a space or quote marks moved, the same letters) come ticked, the
  *  rest are ticked by hand, and "אשר את המסומנים" puts them in. Every correction can be taken back.
@@ -36,7 +50,7 @@ export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, aft
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [all, setAll] = useState(false);
   const phone = useNarrow();
-  const clearOnes = (r: Review) => new Set(r.items.filter((i) => i.status === "suggested" && i.mechanical && !i.approved_line).map((i) => i.id));
+  const clearOnes = (r: Review) => new Set(r.items.filter(ticked).map((i) => i.id));
   const show = (r: Review) => { setReview(r); onReview?.(r); };
 
   useEffect(() => {
@@ -89,7 +103,8 @@ export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, aft
 
   const items = review?.items ?? [];
   const offered = items.filter((i) => i.status === "suggested");
-  const clearOffered = offered.filter((i) => i.mechanical && !i.approved_line);
+  const clearOffered = offered.filter(ticked);
+  const doubts = offered.filter((i) => i.doubt).length;
   const counts = useMemo(() => ({
     applied: items.filter((i) => i.status === "applied").length,
     accepted: items.filter((i) => i.status === "accepted").length,
@@ -118,13 +133,16 @@ export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, aft
   return (
     <Modal title={`בדיקת AI לעמוד ${pageNo}`} full onClose={() => { if (!busy || busy === "load") onClose(); }}>
       <p className="m-0 text-[14px] leading-5 text-muted">
-        Claude בודק כל שורה מול הסריקה. <b className="text-ink">שום תיקון לא נכנס לעמוד לפני שמאשרים אותו.</b> לכל תיקון רואים את המילה בסריקה,
-        מה המודל קרא ומה Claude קורא שם, ומתחת את כל השורה. תיקון ברור (אותן אותיות, רק רווח או גרשיים זזים) כבר מסומן; את השאר מסמנים, ואז &quot;אשר את המסומנים&quot;.
+        ה-AI (Gemini Neon, חשיבה נמוכה) בודק כל שורה מול הסריקה, עם הכללים שלך ועם מה שלמד מהשורות שאישרת בכתב היד הזה.
+        {" "}<b className="text-ink">שום תיקון לא נכנס לעמוד לפני שמאשרים אותו.</b> לכל תיקון רואים את המילה בסריקה,
+        מה המודל קרא ומה ה-AI קורא שם, ומתחת את כל השורה. תיקון ברור (אותן אותיות, רק רווח או גרשיים זזים) כבר מסומן.
+        תיקון שבדיקה בקוד עצרה מוצג כ&quot;ספק&quot; עם הסיבה; ספק שבו המנוע מוצא שהתיקון לא מתאים לתמונה מגיע מסומן. את השאר מסמנים, ואז &quot;אשר את המסומנים&quot;.
         ההצעות מסומנות גם בשורות עצמן, בקו מקווקו. ראשי תיבות לא נפתחים, ותיקון לא מאשר את השורה.
+        {" "}<a className="link link-inline" href={`/m/${slug}/learning`}>מה ה-AI למד על כתב היד הזה</a>
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <button className="btn btn-primary" onClick={run} disabled={!!busy}>
-          <ScanSearch {...ICON} /> {busy === "run" ? "Claude בודק את העמוד… (עד שתי דקות)" : review ? "בדוק שוב" : "בדוק את העמוד"}
+          <ScanSearch {...ICON} /> {busy === "run" ? "ה-AI בודק את העמוד… (עד כמה דקות)" : review ? "בדוק שוב" : "בדוק את העמוד"}
         </button>
         {review && (
           <span className="num text-[14px] text-muted">
@@ -135,7 +153,7 @@ export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, aft
       </div>
       {msg && <p className={`alert ${msg.ok ? "alert-ok" : "alert-danger"}`} role="status">{msg.text}</p>}
       {busy === "load" && <p className="m-0 text-muted">טוען…</p>}
-      {review && !items.length && <p className="m-0">Claude לא מצא בעמוד הזה מקומות שלא מתאימים לסריקה.</p>}
+      {review && !items.length && <p className="m-0">ה-AI לא מצא בעמוד הזה מקומות שלא מתאימים לסריקה.</p>}
       {review && review.errors.length > 0 && (
         <p className="m-0 text-[14px] text-danger">{review.errors.length} מתוך {review.bands} קטעים לא נבדקו ({review.errors[0]}). אפשר לבדוק שוב.</p>
       )}
@@ -143,7 +161,7 @@ export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, aft
       {items.length > 0 && (
         <>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-[14px]">
-            {counts.suggested > 0 && <span><b className="num">{counts.suggested}</b> מחכים לאישור</span>}
+            {counts.suggested > 0 && <span><b className="num">{counts.suggested}</b> מחכים לאישור{doubts > 0 && <>, <span className="num">{doubts}</span> מהם ספקות</>}</span>}
             {counts.accepted > 0 && <span><span className="rv-ok px-1.5">{counts.accepted}</span> אושרו ונכנסו</span>}
             {counts.applied > 0 && <span><span className="rv-ok px-1.5">{counts.applied}</span> נכנסו לבד (בדיקה ישנה)</span>}
             {counts.rejected > 0 && <span className="text-muted"><span className="num">{counts.rejected}</span> נדחו</span>}
@@ -159,7 +177,7 @@ export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, aft
               <thead className="relative z-[1]">
                 <tr className="text-[13px] text-muted">
                   <th className="w-8"><span className="sr-only">בחירה</span></th>
-                  <th>שורה</th><th>בסריקה</th><th className="whitespace-nowrap">לפני<span className="block font-normal">המודל קרא</span></th><th className="whitespace-nowrap">אחרי<span className="block font-normal">Claude קורא</span></th><th>סוג הטעות</th><th>מצב</th>
+                  <th>שורה</th><th>בסריקה</th><th className="whitespace-nowrap">לפני<span className="block font-normal">המודל קרא</span></th><th className="whitespace-nowrap">אחרי<span className="block font-normal">ה-AI קורא</span></th><th>סוג הטעות</th><th>מצב</th>
                 </tr>
               </thead>
               {items.map((it) => <Row key={it.id} it={it} img={img} {...place(it)} picked={picked.has(it.id)} onToggle={() => toggle(it.id)}
@@ -179,7 +197,7 @@ export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, aft
             </button>
             {clearOffered.length > 0 && clearOffered.length < offered.length && (
               <button className="btn btn-quiet" disabled={!!busy} onClick={() => setPicked(new Set(clearOffered.map((i) => i.id)))}>
-                סמן רק את הברורים ({clearOffered.length})
+                סמן רק את הברורים והספקות המסומנים מראש ({clearOffered.length})
               </button>
             )}
           </div>
@@ -207,7 +225,7 @@ function State({ it, busy, onDecide }: Pick<ItemProps, "it" | "busy" | "onDecide
     <>
       {it.status === "applied" && <span className="rv-ok px-1.5 py-0.5 text-[13px]">נכנס לבד</span>}
       {it.status === "accepted" && <span className="rv-ok px-1.5 py-0.5 text-[13px]">אושר</span>}
-      {it.status === "suggested" && <span className="text-[13px] text-muted">{it.mechanical && !it.approved_line ? "ברור, מחכה לאישור" : "מחכה לאישור"}</span>}
+      {it.status === "suggested" && <span className="text-[13px] text-muted">{it.doubt ? (it.preticked && !it.approved_line ? "ספק מסומן מראש" : "ספק, מחכה להחלטה") : it.mechanical && !it.approved_line ? "ברור, מחכה לאישור" : "מחכה לאישור"}</span>}
       {it.status === "rejected" && <span className="text-[13px]">נדחה</span>}
       {done && <button className="link link-inline ms-2 text-[13px]" disabled={busy} onClick={() => onDecide([], [it.id])}><RotateCcw size={13} strokeWidth={1.5} /> בטל</button>}
       {it.status === "rejected" && <button className="link link-inline ms-2 text-[13px]" disabled={busy} onClick={() => onDecide([it.id], [])}>החזר</button>}
@@ -239,6 +257,7 @@ function Row({ it, img, line, box, picked, onToggle, busy, onDecide, onPickLine 
         <td>
           <span className="block">{it.kind_label}</span>
           {it.why && <span className="block text-[13px] text-muted">{it.why}</span>}
+          {it.doubt && <span className="chip chip-test mt-1 inline-block whitespace-normal text-[13px]">ספק: {GATE[it.gate ?? ""] ?? it.gate}</span>}
           {it.approved_line && <span className="block text-[13px] text-muted">שורה מאושרת</span>}
         </td>
         <td className="whitespace-nowrap"><State it={it} busy={busy} onDecide={onDecide} /></td>
@@ -276,7 +295,8 @@ function Card({ it, img, line, box, picked, onToggle, busy, onDecide, onPickLine
         <span className="font-ui text-muted">←</span>
         <After it={it} />
       </div>
-      <div className="text-[14px]">{it.kind_label}{it.why ? <span className="text-muted"> · {it.why}</span> : null}{it.approved_line ? <span className="text-muted"> · שורה מאושרת</span> : null}</div>
+      <div className="text-[14px]">{it.kind_label}{it.why ? <span className="text-muted"> · {it.why}</span> : null}{it.approved_line ? <span className="text-muted"> · שורה מאושרת</span> : null}
+        {it.doubt && <span className="chip chip-test ms-1 whitespace-normal text-[13px]">ספק: {GATE[it.gate ?? ""] ?? it.gate}</span>}</div>
     </li>
   );
 }

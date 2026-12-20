@@ -51,3 +51,26 @@ jobs:
           PY
           code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 https://pdara-maatik-test--maatik-test-web.us-east.modal.run/experiments || echo fail)
           echo "web /experiments -> $code"
+      - name: What the AI check learns per manuscript (counts only, the log is public)
+        env:
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, hmac, json, os, urllib.request
+          tok = hmac.new(os.environ["MODAL_TOKEN_SECRET"].encode(), b"maatik-test-engine-api-v1", hashlib.sha256).hexdigest()
+          base = "https://pdara-maatik-test--maatik-test-engine-api.us-east.modal.run"
+          for slug in ("ms-20261215-73cc", "ms-20261206-dfe7"):
+              req = urllib.request.Request(f"{base}/v1/manuscripts/{slug}/learning", headers={"Authorization": f"Bearer {tok}"})
+              try:
+                  d = json.load(urllib.request.urlopen(req, timeout=120))
+              except Exception as e:
+                  print(slug, "error", type(e).__name__, getattr(e, "code", ""))
+                  continue
+              print(slug, "updated", d.get("updated_at"), "approved_lines", d.get("approved_lines"), "compared", d.get("compared_lines"),
+                    "letter_swaps", len(d["engine_mistakes"]["letters"]), "word_pairs", len(d["engine_mistakes"]["words"]),
+                    "abbreviations", len(d["glossary"]["abbreviations"]), "words", len(d["glossary"]["words"]),
+                    "own_mistakes", len(d["own_mistakes"]), "reviews", d.get("reviews"), "kinds_off", len(d.get("kinds_off", [])),
+                    "vocab", d.get("vocab_words"))
+          PY
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 https://pdara-maatik-test--maatik-test-web.us-east.modal.run/m/ms-20261215-73cc/learning || echo fail)
+          echo "web /m/.../learning -> $code"
