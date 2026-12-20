@@ -34,7 +34,9 @@ def count(get, slug: str) -> dict:
             # numbers only: approved lines, whether the page is fully approved, and how many of
             # them keep the engine's first reading (engine_text) to compare with
             per_page.append([int(f.name[:4]), len(ok), int(full),
-                             sum(1 for l in ok if l.get("source") == "engine" and l.get("engine_text"))])
+                             sum(1 for l in ok if l.get("source") == "engine" and l.get("engine_text")),
+                             # which model first read the page (a model label, not text)
+                             sorted({str(l.get("model_version")) for l in ok if l.get("source") == "engine"})])
     m = read_json(must(get("get", f"manuscripts/{slug}/manuscript.json", "-"), "manuscript.json"))
     return {"pages": pages, "lines": lines, "approved_lines": approved_lines,
             "pages_with_approved_lines": approved_pages, "fully_approved_pages": full_pages,
