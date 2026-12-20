@@ -1,0 +1,23 @@
+name: site-check
+
+# Does each site answer? Status codes only. Also lists the test environment's apps.
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Main site and test site
+        run: |
+          for u in https://pdara--maatik-web.us-east.modal.run/ https://pdara-maatik-test--maatik-test-web.us-east.modal.run/; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 "$u" || echo fail)
+            echo "$u -> $code"
+          done
+      - run: pip install modal==1.6.4
+      - env:
+          MODAL_ENVIRONMENT: maatik-test
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: modal app list
