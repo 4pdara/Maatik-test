@@ -337,3 +337,10 @@ def test_approved_words_in_dictionary(client):
     # a deleted page takes its words out
     assert client.delete(f"/v1/manuscripts/{slug}/pages/1", headers=owner).status_code == 200
     assert client.get("/v1/dictionary", headers=owner).json()["approved"]["words"] == []
+
+
+def test_page_scorer_runs_without_a_general_model(client, tmp_path):
+    # 21.12.2026: review_page failed with NameError on the site (shared was not imported here)
+    import modal_app as M
+
+    assert M._page_scorer("ms-x", {"image": {"file": "0001.jpg"}, "lines": []}, tmp_path / "w") is None

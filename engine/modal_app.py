@@ -1972,6 +1972,7 @@ def _page_scorer(slug: str, pg: dict, work: Path):
     or None when the model or kraken does not allow it (that gate is then off)."""
     from maatik_engine import pagejson as pj
     from maatik_engine import rules_experiment as rx
+    from maatik_engine import shared
 
     hit = shared.active_weights(SHARED, "general")
     if not hit:
