@@ -1,0 +1,31 @@
+name: copy-lexicon
+
+# Copies the big lexicon (open sources only) from production, read only, into the test site's
+# volume. Approved by the owner on 21.12.2026. By hand only.
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Copy again even if already copied"
+        type: boolean
+        default: false
+
+concurrency: copy-lexicon
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install Modal
+        run: pip install modal==1.6.4
+      - name: Copy the lexicon
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          FORCE_COPY: ${{ inputs.force && 'true' || 'false' }}
+        run: python .github/scripts/copy_lexicon.py
