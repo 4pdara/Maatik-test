@@ -1445,7 +1445,9 @@ def run_neon_probe(slug: str, reuse_run: str, levels: str = "medium,high", max_o
 @app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=3 * 3600,
               retries=0, secrets=[modal.Secret.from_name(GEMINI_SECRET_NAME)])
 def learning_run(slug: str, pages: str, runs: str, max_usd: float, max_output: int = 12000, workers: int = 4,
-                 dry: bool = True, previous_run_stopped: bool = False) -> dict:
+                 dry: bool = True, previous_run_stopped: bool = False, reader: str = "") -> dict:
+    """reader: a calib-experiment folder of this manuscript, to read with its calibrated model
+    instead of the active general model."""
     import os
 
     from maatik_engine import learning_run as lr
@@ -1459,7 +1461,17 @@ def learning_run(slug: str, pages: str, runs: str, max_usd: float, max_output: i
     if not dry and not os.environ.get("GEMINI_API_KEY"):
         raise ValueError("GEMINI_API_KEY is missing in the test site's secrets")
     volume.reload()
-    hit = shared.active_weights(SHARED, "general")
+    if reader:
+        from maatik_engine.train import best_weights
+
+        if not reader.startswith(f"{slug}-") or "/" in reader or not (CALIB_ROOT / reader / "report.json").exists():
+            raise ValueError("reader: a finished calib-experiment folder of this manuscript")
+        w = best_weights(CALIB_ROOT / reader / "model")
+        if not w:
+            raise ValueError("the calib-experiment has no model")
+        hit = (str(w),)
+    else:
+        hit = shared.active_weights(SHARED, "general")
     if not hit:
         raise ValueError("no active general model in the test site")
     root = DATA / "experiments" / "learning-run"
@@ -1471,7 +1483,7 @@ def learning_run(slug: str, pages: str, runs: str, max_usd: float, max_output: i
     t0 = time.monotonic()
     out = root / f"{slug}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
     record = {"kind": "learning-run", "slug": slug, "pages": page_list, "runs": runs, "max_usd": max_usd,
-              "dry": dry, "out": str(out), "started_at": datetime.now(timezone.utc).isoformat()}
+              "dry": dry, "reader": reader or "general", "out": str(out), "started_at": datetime.now(timezone.utc).isoformat()}
     _start_run(slug, record)
     try:
         report = lr.run(_ms_dir(slug), Path(hit[0]), page_list, out, plan, max_usd=max_usd,
@@ -1490,8 +1502,9 @@ def learning_run(slug: str, pages: str, runs: str, max_usd: float, max_output: i
 
 @app.local_entrypoint()
 def run_learning_run(slug: str, pages: str, runs: str, max_usd: float, max_output: int = 12000, workers: int = 4,
-                     dry: bool = True, previous_run_stopped: bool = False):
-    print(json.dumps(learning_run.remote(slug, pages, runs, max_usd, max_output, workers, dry, previous_run_stopped),
+                     dry: bool = True, previous_run_stopped: bool = False, reader: str = ""):
+    print(json.dumps(learning_run.remote(slug, pages, runs, max_usd, max_output, workers, dry, previous_run_stopped,
+                                         reader),
                      ensure_ascii=False, indent=1))
 
 

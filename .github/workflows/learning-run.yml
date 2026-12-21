@@ -33,6 +33,10 @@ on:
       previous_run_stopped:
         type: boolean
         default: false
+      reader:
+        description: "Read with the model of this calib-experiment folder (empty: the general model)"
+        type: string
+        default: ""
 
 env:
   MODAL_ENVIRONMENT: maatik-test
@@ -62,6 +66,7 @@ jobs:
           WORKERS: ${{ inputs.workers }}
           DRY: ${{ inputs.dry }}
           STOPPED: ${{ inputs.previous_run_stopped }}
+          READER: ${{ inputs.reader }}
         run: |
           set -o pipefail
           case "$SLUG" in *[!a-z0-9-]*) echo "slug: letters, digits, -"; exit 1;; esac
@@ -69,8 +74,9 @@ jobs:
           case "$RUNS" in ''|*[!a-z0-9.:,-]*) echo "runs: model:level,..."; exit 1;; esac
           case "$MAX_USD" in ''|*[!0-9.]*) echo "max_usd: a number"; exit 1;; esac
           for v in "$MAX_OUTPUT" "$WORKERS"; do case "$v" in ''|*[!0-9]*) echo "bad number"; exit 1;; esac; done
+          case "$READER" in *[!a-zA-Z0-9-]*) echo "reader: a folder name"; exit 1;; esac
           DRY_FLAG="--dry"; [ "$DRY" = "true" ] || DRY_FLAG="--no-dry"
           STOPPED_FLAG=""; [ "$STOPPED" = "true" ] && STOPPED_FLAG="--previous-run-stopped"
           modal run modal_app.py::run_learning_run --slug "$SLUG" --pages "$PAGES" --runs "$RUNS" \
-            --max-usd "$MAX_USD" --max-output "$MAX_OUTPUT" --workers "$WORKERS" $DRY_FLAG $STOPPED_FLAG \
+            --max-usd "$MAX_USD" --max-output "$MAX_OUTPUT" --workers "$WORKERS" $DRY_FLAG $STOPPED_FLAG --reader "$READER" \
             2>&1 | grep -v "gemini reply shape" | tee result.txt
