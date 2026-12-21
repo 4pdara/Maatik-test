@@ -1,0 +1,48 @@
+name: site-step
+
+# Step B on the test site: "שפר את המודל" (calibrate) or "בדיקת AI" of one page, through the
+# deployed test engine, as the site's buttons do (.github/scripts/site_step.py). By hand only.
+# calibrate costs Modal GPU (a few tens of cents); review costs Gemini (about 0.3$ a page).
+# The log is public: numbers only.
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "calibrate or review"
+        type: string
+        required: true
+      slug:
+        type: string
+        required: true
+      page:
+        description: "for review: the page number"
+        type: string
+        default: ""
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4
+      - name: Only the test environment
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - name: Run
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          CMD: ${{ inputs.command }}
+          SLUG: ${{ inputs.slug }}
+          PAGE: ${{ inputs.page }}
+        run: |
+          case "$CMD" in calibrate|review) ;; *) echo "command: calibrate or review"; exit 1;; esac
+          case "$SLUG" in *[!a-z0-9-]*) echo "slug: letters, digits, -"; exit 1;; esac
+          case "$PAGE" in *[!0-9]*) echo "page: a number"; exit 1;; esac
+          python .github/scripts/site_step.py "$CMD" "$SLUG" $PAGE
