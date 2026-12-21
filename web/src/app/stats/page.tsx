@@ -4,6 +4,7 @@ import { TopBar } from "@/components/TopBar";
 import { currentUser } from "@/lib/auth-server";
 import { engineJson } from "@/lib/engine-server";
 import { canManageUsers } from "@/lib/roles";
+import { calibratedName } from "@/lib/modelName";
 
 export const dynamic = "force-dynamic";
 
@@ -124,7 +125,7 @@ export default async function Stats({ searchParams }: { searchParams: Promise<{ 
                   <span className="eyebrow">אימונים שהתחיל</span>
                   {r.trainings.map((t) => (
                     <div key={t.slug + t.version} className="num text-[15px]">
-                      {t.slug} {t.version} · {when(t.created_at)} · {t.train_lines} שורות · שגיאות באותיות {pct(t.cer_before)} ← {pct(t.cer_after)} ·{" "}
+                      {t.slug} {calibratedName(t.version)} · {when(t.created_at)} · {t.train_lines} שורות · שגיאות באותיות {pct(t.cer_before)} ← {pct(t.cer_after)} ·{" "}
                       {t.promoted ? <b>הוחלף לפעיל</b> : "לא שיפר, לא הוחלף"}
                     </div>
                   ))}

@@ -6,6 +6,7 @@ import { TopBar } from "@/components/TopBar";
 import { currentUser } from "@/lib/auth-server";
 import { engineFetch, engineJson } from "@/lib/engine-server";
 import type { Manuscript } from "@/lib/types";
+import { modelName } from "@/lib/modelName";
 
 export const dynamic = "force-dynamic";
 
@@ -103,7 +104,7 @@ export default async function ErrorsPage({ params }: { params: Promise<{ slug: s
               <dl className="num m-0 grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-x-8 gap-y-4 border-y border-line py-4">
                 <div><dt className="eyebrow">שגיאות באותיות ({rep.model})</dt><dd className="m-0 font-text text-[30px] leading-10">{pct(rep.score.cer, 2)}</dd><dd className="eyebrow m-0">בערך אחת מכל {rep.score.cer ? Math.round(1 / rep.score.cer) : "—"} אותיות</dd></div>
                 {rep.original && (
-                  <div><dt className="eyebrow">לפני האימון: מה שהמודל קרא כשזיהה את העמוד</dt><dd className="m-0 font-text text-[30px] leading-10 text-muted">{pct(rep.original.cer, 2)}</dd><dd className="eyebrow m-0">{rep.original.models.map((m) => m.replace(/^base:/, "בסיס ")).join(", ")} · אותן שורות</dd></div>
+                  <div><dt className="eyebrow">לפני האימון: מה שהמודל קרא כשזיהה את העמוד</dt><dd className="m-0 font-text text-[30px] leading-10 text-muted">{pct(rep.original.cer, 2)}</dd><dd className="eyebrow m-0">{rep.original.models.map(modelName).join(", ")} · אותן שורות</dd></div>
                 )}
                 <div><dt className="eyebrow">שגיאות במילים</dt><dd className="m-0 font-text text-[30px] leading-10">{pct(rep.score.wer, 1)}</dd><dd className="eyebrow m-0">בערך אחת מכל {rep.score.wer ? Math.round(1 / rep.score.wer) : "—"} מילים</dd></div>
                 <div><dt className="eyebrow">שורות בלי אף שגיאה</dt><dd className="m-0 font-text text-[30px] leading-10">{rep.lines_perfect} מתוך {rep.lines_total}</dd></div>

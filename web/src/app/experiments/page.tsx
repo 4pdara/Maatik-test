@@ -31,7 +31,7 @@ interface View {
 }
 
 const SET_ORDER = ["base", "general", "silver"] as const;
-const SET_SHORT: Record<string, string> = { base: "מודל הבסיס", general: "המודל הכללי", silver: "עמודי הכסף" };
+const SET_SHORT: Record<string, string> = { base: "מודל הבסיס", general: "Maatik (הכללי)", silver: "עמודי הכסף" };
 const SHOWS = { all: "כל השורות", fixed: "שורות עם תיקון", harmful: "תיקון שקלקל", differ: "לא זהה לאישור" } as const;
 type Show = keyof typeof SHOWS;
 /** Why a correction was held as a doubt and not taken (engine/maatik_engine/fix_gates.py). */

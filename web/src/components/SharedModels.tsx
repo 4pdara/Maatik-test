@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { PERMISSIONS, SCRIPT_TYPES } from "./ManuscriptSettings";
+import { BASE_NAME, layerName } from "@/lib/modelName";
 
 interface Score { cer: number | null; wer: number | null; lines: number; chars: number }
 interface SharedVersion {
@@ -88,8 +89,8 @@ function LayerCard({ layer, names }: { layer: Layer; names: Record<string, strin
   return (
     <section className="grid gap-3 border border-line bg-surface p-5">
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <h2 className="subtitle m-0">{layer.label}</h2>
-        <span className="eyebrow">{layer.active ? `גרסה פעילה: ${layer.active}` : "עדיין אין גרסה פעילה (משתמשים במודל הבסיס)"}</span>
+        <h2 className="subtitle m-0">{layerName(layer.layer)}</h2>
+        <span className="eyebrow">{layer.active ? `גרסה פעילה: ${layerName(layer.layer)} ${layer.active}` : `עדיין אין גרסה פעילה. משתמשים ב${BASE_NAME}`}</span>
       </div>
 
       {layer.versions.length > 0 && (
@@ -103,7 +104,7 @@ function LayerCard({ layer, names }: { layer: Layer; names: Record<string, strin
             <tbody>
               {layer.versions.map((v) => (
                 <tr key={v.version} className={v.version === layer.active ? "bg-accent-tint" : ""}>
-                  <td data-k="גרסה" className="border-b border-line p-2">{v.version}</td>
+                  <td data-k="גרסה" className="border-b border-line p-2">{layerName(layer.layer)} {v.version}</td>
                   <td data-k="למד מ-" className="border-b border-line p-2">{v.train_manuscripts ? `${v.train_manuscripts.length} כתבי יד, ` : ""}{v.train_lines ?? "—"} שורות</td>
                   <td data-k="המבחן (כתב יד בצד)" className="border-b border-line p-2">{v.holdout?.length ? v.holdout.map((h) => names[h] ?? h).join(", ") : "—"}</td>
                   <td data-k="שגיאות לפני" className="border-b border-line p-2">{pct(v.before?.cer)}</td>

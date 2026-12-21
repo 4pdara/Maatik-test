@@ -22,7 +22,7 @@ export default async function Models() {
       <main className="gutter max-w-[1100px] py-8 phone:py-5">
         <h1 className="title phone:hidden mb-2">המודלים של מעתיק</h1>
         <p className="mb-6 max-w-[75ch] text-muted">
-          המודל הכללי לומד מכל כתבי היד שיש להם הרשאת אימון, ומודל של סוג כתב לומד רק מכתבי יד מאותו סוג. כל גרסה
+          Maatik הוא המודל הכללי: הוא לומד מכל כתבי היד שיש להם הרשאת אימון, ומודל של סוג כתב לומד רק מכתבי יד מאותו סוג. כל גרסה
           נמדדת על כתב יד שלם שלא נכנס לאימון, ונכנסת לשימוש רק אם היא קוראת אותו טוב יותר. כתב יד בלי מודל משלו
           נקרא במודל של סוג הכתב שלו, ואם אין, במודל הכללי.
         </p>
@@ -41,6 +41,10 @@ export default async function Models() {
             כתב יד, ונבנה על בסיס המודל הכללי.
           </p>
         </section>
+        <p className="mb-6 max-w-[75ch] text-[14px] text-muted">
+          כל המודלים מאומנים אצלנו מנקודת התחלה פתוחה: PP-OCRv6 בפורמט Kraken, ברישיון Apache-2.0.
+          כל גרסה חדשה מקבלת את המספר הבא: אחרי <span dir="ltr">Maatik v6</span> תבוא <span dir="ltr">Maatik v7</span>. מודל שמכויל לכתב יד מסוים נקרא "כיול", עם מספר משלו.
+        </p>
         {error ? <p className="alert alert-danger">לא הצלחתי לקרוא את המודלים. נסה לרענן את הדף בעוד דקה. <span className="eyebrow block" dir="auto">{error}</span></p>
                : data && <SharedModels data={data} />}
       </main>

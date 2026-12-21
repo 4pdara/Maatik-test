@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { getModels, getTraining, startTraining, EngineError } from "@/lib/api";
 import type { Models, Training, Version } from "@/lib/types";
+import { calibratedName } from "@/lib/modelName";
 
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(2)}%`);
 const dateHe = (iso: string) => new Date(iso).toLocaleDateString("he-IL", { day: "numeric", month: "numeric" });
@@ -85,7 +86,7 @@ export function TrainingDialog({ slug, onClose, onTrainingChange }: {
           {training && (
             <div className="grid grid-cols-3 border border-line bg-surface phone:grid-cols-1">
               <Fact value={active ? pct(active.after?.cer) : pct(base?.cer)}
-                    label={active ? `שגיאות באותיות בגרסה הפעילה (${active.version})` : "שגיאות באותיות במודל הבסיס"} />
+                    label={active ? `שגיאות באותיות בגרסה הפעילה (${calibratedName(active.version)})` : "שגיאות באותיות במודל שכתב היד נקרא בו היום"} />
               <Fact value={String(training.last_trained_lines)} label="שורות מאושרות שהמודל למד מהן" />
               <Fact value={String(fresh)} label="שורות חדשות מאז האימון האחרון" />
             </div>
@@ -151,7 +152,7 @@ export function TrainingDialog({ slug, onClose, onTrainingChange }: {
                     )}
                     {versions.map((v) => (
                       <tr key={v.version} className={v.version === models?.active_model ? "bg-accent-tint" : ""}>
-                        <td className="border-b border-line p-2">{v.version} · {dateHe(v.created_at)}</td>
+                        <td className="border-b border-line p-2">{calibratedName(v.version)}, {dateHe(v.created_at)}</td>
                         <td className={`border-b border-line p-2 ${v.promoted ? "" : "text-danger"}`}>{pct(v.after?.cer)}</td>
                         <td className="border-b border-line p-2">{pct(v.after?.wer)}</td>
                         <td className="border-b border-line p-2">
@@ -189,7 +190,7 @@ function Outcome({ v, usd, again }: { v: Version; usd?: number; again?: number[]
   return (
     <div className={`grid gap-1 border p-4 ${v.promoted ? "border-accent bg-accent-tint" : "border-line bg-surface"}`}>
       <span className="subtitle">
-        {v.promoted ? `${v.version} שיפרה ועכשיו היא הפעילה` : `${v.version} לא שיפרה, והגרסה הקודמת נשארה`}
+        {v.promoted ? `${calibratedName(v.version)} שיפרה ועכשיו היא הפעילה` : `${calibratedName(v.version)} לא שיפרה, והגרסה הקודמת נשארה`}
       </span>
       <span className="num">
         שגיאות באותיות: {pct(v.before.cer)} לפני, {pct(v.after?.cer)} אחרי. במילים: {pct(v.before.wer)} ← {pct(v.after?.wer)}.

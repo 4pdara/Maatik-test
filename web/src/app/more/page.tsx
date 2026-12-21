@@ -29,7 +29,7 @@ export default async function More() {
           <span><b className="block">{user.display_name}</b><small className="text-[13.5px] text-muted">{user.role === "admin" ? "מנהל" : "מגיה"}</small></span>
         </div>
         <nav className="grid border border-line bg-surface" aria-label="מסכים">
-          {canTrain(user.role) && row("/models", <Cpu {...ICON} />, "מודלים", "המודל הכללי ומודלי סוגי הכתב")}
+          {canTrain(user.role) && row("/models", <Cpu {...ICON} />, "מודלים", "Maatik ומודלי סוגי הכתב")}
           {canManageUsers(user.role) && row("/users", <Users {...ICON} />, "משתמשים", "עובדים, תפקידים והזמנה בקישור")}
           {row("/experiments", <FlaskConical {...ICON} />, "ניסוי הגהה", "מה ש-Neon ו-Claude תיקנו בכל שורה")}
           {row("/dictionary", <BookOpen {...ICON} />, "המילון", "מילים שהוספת, ומקורות המילון")}

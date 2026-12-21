@@ -31,6 +31,7 @@ import { LineField } from "./editor/LineField";
 import { LineActions, MoreMenu } from "./editor/LineActions";
 import { KeysDialog } from "./editor/KeysDialog";
 import { ICON, VIEW_LABEL, type SaveState, type ScanFilter } from "./editor/shared";
+import { calibratedName } from "@/lib/modelName";
 /** "strip": one line at a time, the field inside the scan strip (the default).
  *  "side": the whole scan beside the list of lines (also where lines are drawn, split and boxed). */
 type Mode = "strip" | "side";
@@ -1256,7 +1257,7 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
   const trainButton = (
     <TrainButton slug={slug} onOpenChange={(o) => { setTrainOpen(o); if (!o) focusField(); }}
                  onFinished={(t) => toast.show(t.job?.status === "done"
-                   ? (t.job.result?.metrics?.promoted ? `האימון הסתיים: ${t.job.result.metrics.version} טועה פחות והוחלפה לפעילה.` : "האימון הסתיים. הגרסה החדשה לא שיפרה, והקודמת נשארה.")
+                   ? (t.job.result?.metrics?.promoted ? `האימון הסתיים: ${calibratedName(t.job.result.metrics.version)} טועה פחות והוחלפה לפעילה.` : "האימון הסתיים. הגרסה החדשה לא שיפרה, והקודמת נשארה.")
                    : "האימון נכשל. פתח את \"שפר את המודל\" לפרטים.", 8000)} />
   );
   const crumbs = (

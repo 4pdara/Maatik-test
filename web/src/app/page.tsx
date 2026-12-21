@@ -13,8 +13,8 @@ import type { PageSummary } from "@/lib/types";
 import { thumbUrl } from "@/lib/api";
 import { engineFetch, engineJson } from "@/lib/engine-server";
 import { currentUser } from "@/lib/auth-server";
-import { SCRIPT_TYPES } from "@/lib/labels";
 import { canTrain } from "@/lib/roles";
+import { BASE_NAME, calibratedName, layerName } from "@/lib/modelName";
 
 export const dynamic = "force-dynamic";
 
@@ -44,11 +44,10 @@ function stateOf(p: Progress | null): { text: string; cls: string } {
 
 /** Which model reads the manuscript: its own calibrated one, else the script type's, else the general one, else the base. */
 function modelLabel(r: Row): string {
-  if (r.active_model) return `מודל מכויל ${r.active_model}`;
+  if (r.active_model) return calibratedName(r.active_model);
   const [layer, version] = (r.reads_with ?? "").split(":");
-  if (layer === "general") return `המודל הכללי ${version}`;
-  if (layer.startsWith("script-")) return `מודל ${SCRIPT_TYPES[layer.slice(7)] ?? "סוג הכתב"} ${version}`;
-  return "מודל הבסיס";
+  if (layer === "general" || layer.startsWith("script-")) return `${layerName(layer)} ${version}`;
+  return BASE_NAME;
 }
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ deleted?: string; new?: string; train?: string }> }) {

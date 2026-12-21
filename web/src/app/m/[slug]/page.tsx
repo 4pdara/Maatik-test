@@ -12,6 +12,7 @@ import { canRunCostly } from "@/lib/roles";
 import { engineFetch, engineJson } from "@/lib/engine-server";
 import type { Manuscript, Models, PageSummary } from "@/lib/types";
 import type { ImportReport } from "@/components/TranscriptionImport";
+import { calibratedName } from "@/lib/modelName";
 
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
 
@@ -101,7 +102,7 @@ export default async function ManuscriptPage({ params }: { params: Promise<{ slu
               <>
                 <span className="num font-text text-[30px] leading-9 phone:text-[22px] phone:leading-7">{pct(active.after.cer)}</span>
                 <span className="eyebrow phone:hidden num">
-                  {active.version} · {active.after.lines} שורות שהמודל לא ראה באימון · לפני האימון {pct(active.before.cer)}
+                  {calibratedName(active.version)}, {active.after.lines} שורות שהמודל לא ראה באימון · לפני האימון {pct(active.before.cer)}
                 </span>
               </>
             ) : imported?.model_alone ? (

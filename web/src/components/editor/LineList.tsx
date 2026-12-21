@@ -8,6 +8,7 @@ import type { Line } from "@/lib/types";
 import { REGION_LABEL } from "@/lib/types";
 import { MarkedText } from "../doubt";
 import { LineCrop } from "../StripView";
+import { modelName } from "@/lib/modelName";
 
 export function LineList({ lines, kinds, activeId, onPick, editor, side, showModel, listRef, picked = null, onTogglePick, facing, marks = true }: {
   lines: Line[]; kinds: Map<string, "full" | "R" | "L">; activeId: string | null; showModel: boolean;
@@ -140,7 +141,7 @@ export function ModelReading({ line, compact = false }: { line: Line; compact?: 
   const segs = diffSegments(line.engine_text, line.text);
   return (
     <span className={compact ? "block text-[16px] leading-7 text-muted" : "block text-[15px] leading-7 text-muted"}>
-      <span className="me-2 font-[family-name:var(--font-ui)] text-[14px]">המודל קרא{line.model_version ? ` (${line.model_version.replace(/^base:/, "בסיס ")})` : ""}:</span>
+      <span className="me-2 font-[family-name:var(--font-ui)] text-[14px]">המודל קרא{line.model_version ? ` (${modelName(line.model_version)})` : ""}:</span>
       <span className="font-text text-[18px] text-ink">
         {segs.map((sg, i) => sg.t === "same" ? <span key={i}>{sg.hyp}</span>
           : sg.hyp ? <mark key={i} className="bg-transparent text-danger [border-block-end:2px_solid_var(--danger)]">{sg.hyp}</mark>
