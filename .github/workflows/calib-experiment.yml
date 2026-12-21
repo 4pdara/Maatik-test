@@ -1,0 +1,54 @@
+name: calib-experiment
+
+# A model calibrated on some pages of a manuscript against the general model, on its unseen pages
+# (engine/maatik_engine/calib_experiment.py). No AI; Modal GPU only, at most 35 minutes (about
+# 0.49$). Does not change the manuscript's models or pages. The log is public: numbers only.
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        type: string
+        required: true
+      train:
+        description: "Training pages, e.g. 4,8,9,10"
+        type: string
+        required: true
+      test:
+        description: "Test pages, never trained on, e.g. 17,18,19,20,21"
+        type: string
+        required: true
+      epochs:
+        type: string
+        default: "6"
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4
+      - name: Only the test environment
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - name: Run
+        working-directory: engine
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          SLUG: ${{ inputs.slug }}
+          TRAIN: ${{ inputs.train }}
+          TEST: ${{ inputs.test }}
+          EPOCHS: ${{ inputs.epochs }}
+        run: |
+          set -o pipefail
+          case "$SLUG" in *[!a-z0-9-]*) echo "slug: letters, digits, -"; exit 1;; esac
+          for v in "$TRAIN" "$TEST"; do case "$v" in ''|*[!0-9,]*) echo "pages: numbers and commas"; exit 1;; esac; done
+          case "$EPOCHS" in ''|*[!0-9]*) echo "epochs: a number"; exit 1;; esac
+          modal run modal_app.py::run_calib_experiment --slug "$SLUG" --train "$TRAIN" --test "$TEST" \
+            --epochs "$EPOCHS" 2>&1 | tee result.txt

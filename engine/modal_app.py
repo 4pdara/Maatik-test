@@ -1653,6 +1653,51 @@ def silver_train_arms(slug: str, stamp: str, gold: list[int], silver: list[int],
         volume.commit()
 
 
+# Test site only: a model calibrated on some pages of a manuscript against the general model on
+# its unseen pages (maatik_engine/calib_experiment.py; the owner, 21.12.2026). No AI. The function's
+# timeout caps its cost: 35 minutes of a T4 worker is about 0.49$ (USD_PER_* above).
+CALIB_ROOT = DATA / "experiments" / "calib"
+
+
+@app.function(image=gpu_train_image, volumes={DATA.as_posix(): volume}, gpu=GPU_TYPE, cpu=GPU_TRAIN_CPU,
+              memory=GPU_TRAIN_MEMORY_MIB, timeout=35 * 60, retries=0)
+def calib_experiment(slug: str, train: str, test: str, epochs: int = 6) -> dict:
+    from maatik_engine import calib_experiment as ce
+    from maatik_engine import shared
+
+    train_pages = [int(x) for x in train.split(",") if x.strip()]
+    test_pages = [int(x) for x in test.split(",") if x.strip()]
+    if not SLUG_RE.match(slug) or not 1 <= epochs <= 12:
+        raise ValueError("bad slug or epochs")
+    volume.reload()
+    hit = shared.active_weights(SHARED, "general")
+    if not hit:
+        raise ValueError("no active general model in the test site")
+    t0 = time.monotonic()
+    out = CALIB_ROOT / f"{slug}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    record = {"kind": "calib-experiment", "slug": slug, "train": train_pages, "test": test_pages,
+              "out": str(out), "started_at": datetime.now(timezone.utc).isoformat()}
+    _start_run(slug, record)
+    try:
+        report = ce.run(_ms_dir(slug), Path(hit[0]), train_pages, test_pages, out, epochs=epochs,
+                        threads=int(GPU_TRAIN_CPU) - 2, workers=2, device=GPU_DEVICE, train_timeout=25 * 60)
+        record.update(status="ok", report=report)
+    except Exception as e:  # noqa: BLE001
+        record.update(status="failed", error=str(e)[:2000])
+        raise
+    finally:
+        seconds = round(time.monotonic() - t0, 2)
+        record.update(seconds=seconds, estimated_usd=_estimate_usd(seconds, GPU_TRAIN_CPU, GPU_TRAIN_MEMORY_MIB, GPU_TYPE))
+        _log_run(slug, record)
+        volume.commit()
+    return record
+
+
+@app.local_entrypoint()
+def run_calib_experiment(slug: str, train: str, test: str, epochs: int = 6):
+    print(json.dumps(calib_experiment.remote(slug, train, test, epochs), ensure_ascii=False, indent=1))
+
+
 @app.local_entrypoint()
 def run_silver_experiment(slug: str, n_gold: int = 8, n_silver: int = 10, max_usd: float = 6.0,
                           epochs: int = 8, plan_only: bool = True, resume: bool = False):
