@@ -99,6 +99,11 @@ def check(run_dir: Path, name: str, counts, scorer=None) -> dict:
                                "released_ticked": len(ticked),
                                "gates": {**gates["after"], "verdicts": gates["verdicts"]},
                                "preticked": {**pre["after"], "verdicts": pre["verdicts"]}}
+    by_gate: dict = {}
+    for d in doubts:
+        g = by_gate.setdefault(d.get("gate") or "?", {"right": 0, "harmful": 0, "neutral": 0, "not_applied": 0})
+        g[d["verdict"]] += 1
+    out["doubts_by_gate"] = by_gate
     out["raw"] = score([(hyp[l], ref[l]) for l in ref])
     out["reported"] = {k: {kk: res[k][kk] for kk in ("cer", "wer")} for k in ("no_gates", "preticked", "gates")}
     return out
