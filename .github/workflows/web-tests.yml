@@ -43,10 +43,9 @@ jobs:
       - run: |
           pkill -f mock_engine.py || true
           sleep 1
-          MOCK_SUSPECT=off MOCK_REVIEW=1 python scripts/e2e/mock_engine.py > mock-review.log 2>&1 &
+          # no MOCK_SUSPECT: it replaces the text of the pending lines, where the AI's words are
+          MOCK_REVIEW=1 python scripts/e2e/mock_engine.py > mock-review.log 2>&1 &
           for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8765/ && break; sleep 1; done
-          ps aux | grep -c "[m]ock_engine.py" || true
-          curl -s -H "Authorization: Bearer mock" http://127.0.0.1:8765/v1/manuscripts/demo/pages/1 | python -c "import json,sys; d=json.load(sys.stdin); print('mock page:', [(l['id'], bool(l.get('ai_fixes')), bool(l.get('marks'))) for l in d['lines']])" || true
           SHOTS=$PWD/ai-marks node scripts/e2e/ai-marks.test.mjs
       - if: always()
         uses: actions/upload-artifact@v4

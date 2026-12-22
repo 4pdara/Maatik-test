@@ -3,7 +3,7 @@
 // soft highlight whose hover says what was there and why, a crossed-out word with a strike, and the
 // words nobody touched plain. Against the mock engine run with MOCK_REVIEW=1, at 1440 and 390, with
 // screenshots in SHOTS (default /tmp/ai-marks). Exits 1 on the first failure.
-//   MOCK_REVIEW=1 python scripts/e2e/mock_engine.py &  node scripts/e2e/ai-marks.test.mjs
+//   MOCK_REVIEW=1 python scripts/e2e/mock_engine.py &  node scripts/e2e/ai-marks.test.mjs   (without MOCK_SUSPECT)
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 const { chromium } = createRequire(import.meta.url)("playwright");
