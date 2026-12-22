@@ -1,0 +1,28 @@
+name: blind-check
+
+# Numbers only: are the lines of a blind run's reading shifted against the approved lines?
+# (.github/scripts/blind_check.py). No AI, no Modal compute: reads one file from the volume.
+on:
+  workflow_dispatch:
+    inputs:
+      folder:
+        description: "blind-run folder, e.g. ms-x-20261222T162638Z"
+        type: string
+        required: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MODAL_ENVIRONMENT: maatik-test
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      FOLDER: ${{ inputs.folder }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install modal==1.6.4
+      - run: |
+          case "$FOLDER" in ''|*[!a-zA-Z0-9-]*) echo "folder: a name"; exit 1;; esac
+          modal volume get maatik-test-data "experiments/blind-run/$FOLDER/blind.json" /tmp/blind.json
+          python .github/scripts/blind_check.py /tmp/blind.json
