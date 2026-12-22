@@ -37,6 +37,10 @@ async function run(width, height, label) {
   await page.waitForTimeout(800);
 
   const row = (id) => page.locator(`[data-id="${id}"]`).first();
+  // The editor opens on the first line not approved (line 3 here), shown as the field: open line 1
+  // first, so lines 3 and 4 show as text in the list.
+  await row("l_000000000000").locator("button").first().click();
+  await page.waitForTimeout(500);
   // what the page holds, for a failure's log
   const seen = await page.evaluate(() => ({ rows: document.querySelectorAll("[data-id]").length,
     aiq: document.querySelectorAll(".doubt-aiq").length, ai: document.querySelectorAll(".doubt-ai").length,
@@ -68,9 +72,9 @@ async function run(width, height, label) {
   await page.screenshot({ path: `${SHOTS}/list-${label}.png`, fullPage: false });
 
   // The line in the field: the same marks behind the text, and under it what the AI changed.
-  await r3.click();
+  await r3.locator("button").first().click();
   await page.waitForTimeout(500);
-  const under = page.getByLabel("מה בדיקת ה-AI שינתה בשורה").filter({ visible: true }).first();
+  const under = page.locator('[aria-label="מה בדיקת ה-AI שינתה בשורה"]').first();
   const underText = await under.innerText({ timeout: 4000 }).catch(() => "");
   check(underText.includes("ואחר כך") && underText.includes("ואחרכך"), `${label}: under the field, what the AI changed and what was there`);
   check(await page.locator(".fmark-aiq").count() > 0, `${label}: the doubt is amber in the field too`);

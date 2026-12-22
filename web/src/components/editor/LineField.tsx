@@ -30,7 +30,7 @@ export function LineField({ line, index, fieldRef, size, onText, onSize, legend 
   const doubt = useContext(DoubtContext);
   const marks = wordMarks(line, doubt);
   // What the AI check changed in this line (taken by a person): a soft highlight behind the words,
-  // and under the field what was there and why (a field cannot show a hover).
+  // and under the field what was there and why (a field cannot show a hover), in every layout.
   const applied = appliedMarks(line, doubt);
   const font = { fontSize: size, lineHeight: `${Math.round(size * 1.5)}px` };
   const shown: React.ReactNode[] = [];
@@ -95,7 +95,7 @@ export function LineField({ line, index, fieldRef, size, onText, onSize, legend 
           <span>מסומנות גם בסריקה, בקו מתחת למילה</span>
         </div>
       )}
-      {legend && applied.length > 0 && (
+      {applied.length > 0 && (
         <ul className="grid gap-0.5 pt-1 text-[13px] text-muted" aria-label="מה בדיקת ה-AI שינתה בשורה">
           {applied.map((a) => (
             <li key={`${a.start}-${a.end}`} className="flex flex-wrap items-baseline gap-x-1.5" title={appliedTitle(a)}>
