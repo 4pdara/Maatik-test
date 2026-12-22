@@ -84,6 +84,8 @@ export interface Manuscript {
   writer?: string | null;
   /** Who wrote each page, where the manuscript has more than one hand ({"12": "name"}). */
   page_writers?: Record<string, string>;
+  /** Test site: which rules the AI check uses (engine rules_v2.py); v1 unless set (22.12.2026). */
+  review_rules?: "v1" | "v2";
   /** Pages moved aside (maatik_engine/pagestore.py); they can be restored. */
   deleted_pages?: DeletedPage[];
   /** A transcription file was brought in (the editor can split it over a page again). */

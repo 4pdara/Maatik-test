@@ -21,7 +21,9 @@ def _ms(tmp_path, approved=True):
 def test_lists_follow_the_approved_text(tmp_path):
     ms, p = _ms(tmp_path)
     data = ln.refresh(ms)
-    assert ["מ", "ם", 2] in data["engine_mistakes"]["letters"]
+    assert ["מ", "ם", 2] in [r[:3] for r in data["engine_mistakes"]["letters"]]
+    # with how many times the engine read that letter (rules v2: 22.12.2026)
+    assert next(r for r in data["engine_mistakes"]["letters"] if r[:2] == ["מ", "ם"])[3] >= 2
     assert ['ב"ה', 1] in data["glossary"]["abbreviations"]
     assert data["approved_lines"] == 2 and data["compared_lines"] == 2
     kept = json.loads((ms / "learning" / "lists.json").read_text(encoding="utf-8"))
@@ -84,8 +86,27 @@ def test_review_marks_gated_fixes_as_doubts(tmp_path):
         return fixes, {"input_tokens": 10, "output_tokens": 5, "usd": 0.01}, None
 
     scores = {"שלום עליכמ": 9.0}
+    scorer = lambda lid, text: scores.get(text, 1.0)
+    # No earlier checks: this manuscript has no image-fit threshold yet, so that gate is off, and
+    # each correction keeps its score for the next ones (22.12.2026).
+    rec, _ = ln.run_review(json.loads(json.dumps(p)), ms / "pages" / "0001.jpg", ms, "owner", workers=1,
+                           scorer=scorer, ask=fake_ask, reader="v9")
+    first = {(i["from"], i["to"]): i for i in rec["items"]}
+    assert not first[("שלומ", "שלום")].get("doubt") and first[("שלומ", "שלום")]["score_delta"] == 8.0
+    assert first[("שלומ", "שלום")]["score_model"] == "v9" and rec["learning"]["score_over"] is None
+    # Earlier checks of this manuscript, scored by the model that reads it: taken ones low, turned
+    # down ones high. The threshold comes from them; a check scored by another model does not count.
+    (ms / "reviews").mkdir()
+    items = [{"id": f"r{i}", "line_id": "l_x", "from": f"א{i}", "to": f"ב{i}", "kind": "letter", "status": st,
+              "score_delta": d, "score_model": "v9"}
+             for i, (d, st) in enumerate([(1, "accepted"), (1.5, "accepted"), (2, "accepted"), (2.5, "accepted"),
+                                          (3, "accepted"), (3.5, "accepted"), (8, "rejected"), (9, "rejected"), (10, "rejected")])]
+    items.append({**items[0], "id": "r99", "score_delta": 0.5, "score_model": "general:v6", "status": "rejected"})
+    (ms / "reviews" / "0001.json").write_text(json.dumps({"at": "x", "items": items}), encoding="utf-8")
+    data = ln.refresh(ms, "v9")
+    assert data["score_over"] == 2.5 and data["score_points"] == 9
     rec, page = ln.run_review(p, ms / "pages" / "0001.jpg", ms, "owner", workers=1,
-                              scorer=lambda lid, text: scores.get(text, 1.0), ask=fake_ask)
+                              scorer=scorer, ask=fake_ask, reader="v9")
     assert calls and "Rules for these manuscripts" in calls[0]
     by = {(i["from"], i["to"]): i for i in rec["items"]}
     # the image-fit check stopped the first one: offered as a doubt, ticked

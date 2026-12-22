@@ -4,7 +4,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Check, ChevronLeft, ChevronRight, BookPlus, CircleDashed, CircleHelp, Combine, Crop, ListOrdered, FileText, MoreHorizontal, Plus, Scissors, Strikethrough, Tag, Trash2, X, Undo2 } from "lucide-react";
 import type { Line, Region } from "@/lib/types";
 import { REGION_LABEL } from "@/lib/types";
-import { DoubtContext, dictionaryOnly, markClass, markLabel, wordMarks, type AiSuggestion } from "../doubt";
+import { DoubtContext, ToText, dictionaryOnly, markClass, markLabel, wordMarks, type AiSuggestion } from "../doubt";
 import { useNarrow } from "../StripView";
 import { createPortal } from "react-dom";
 import { ICON } from "./shared";
@@ -125,7 +125,7 @@ export function LineActions({ line, index, total, onMoveTo, attach, column, onAp
                 <span className="text-muted" aria-hidden="true">←</span>
                 <button type="button" className="btn min-h-11 gap-2 px-3.5 hover:!border-accent" disabled={aiBusy}
                         title={`החלף את "${m.text}" ב"${m.ai!.to}"`} onClick={() => onAi(m.ai!, true)}>
-                  <span className="font-text text-[21px]">{m.ai!.to}</span>
+                  <span className="font-text text-[21px]"><ToText to={m.ai!.to} /></span>
                   <span className="text-[13px] text-muted">החלף</span>
                 </button>
                 <button type="button" className="btn btn-quiet min-h-10 px-2.5 text-[14px] text-muted hover:text-ink" disabled={aiBusy}

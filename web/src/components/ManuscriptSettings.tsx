@@ -6,7 +6,7 @@ import { PERMISSIONS, SCRIPT_TYPES } from "@/lib/labels";
 
 export { PERMISSIONS, SCRIPT_TYPES };
 
-type Saved = { name?: string; script_type?: string | null; training_permission?: string; writer?: string | null };
+type Saved = { name?: string; script_type?: string | null; training_permission?: string; writer?: string | null; review_rules?: "v1" | "v2" };
 
 /** Saves and returns what the engine now holds, or the error text. */
 async function saveMeta(slug: string, patch: Record<string, unknown>): Promise<{ saved: Saved } | { error: string }> {
@@ -54,8 +54,10 @@ export function RenameForm({ slug, name, onDone }: { slug: string; name: string;
 
 /** Script type (which shared model reads it) and whether it may teach the shared models.
  *  Each change is saved at once. */
-export function ScriptForm({ slug, scriptType, permission, isAdmin, onSaved, writer = null }: {
+export function ScriptForm({ slug, scriptType, permission, isAdmin, onSaved, writer = null, rules = "v1" }: {
   slug: string; scriptType: string | null; permission: string; isAdmin: boolean; onSaved?: (saved: Saved) => void;
+  /** Test site: the rules of the AI check (v1 the default until the A/B on ליקוטי הלכות). */
+  rules?: "v1" | "v2";
   /** Who wrote it (the hand on the pages); teaches the writer finder. */
   writer?: string | null;
 }) {
@@ -63,6 +65,7 @@ export function ScriptForm({ slug, scriptType, permission, isAdmin, onSaved, wri
   const router = useRouter();
   const [st, setSt] = useState(scriptType ?? "");
   const [perm, setPerm] = useState(permission);
+  const [rv, setRv] = useState(rules);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   async function save(patch: Record<string, unknown>) {
     const res = await saveMeta(slug, patch);
@@ -74,6 +77,7 @@ export function ScriptForm({ slug, scriptType, permission, isAdmin, onSaved, wri
     if (got.script_type !== undefined) setSt(got.script_type ?? "");
     if (got.training_permission !== undefined) setPerm(got.training_permission);
     if (got.writer !== undefined) setWr(got.writer ?? "");
+    if (got.review_rules !== undefined) setRv(got.review_rules);
     onSaved?.(got);
     router.refresh();
     return took;
@@ -105,6 +109,15 @@ export function ScriptForm({ slug, scriptType, permission, isAdmin, onSaved, wri
                onChange={(e) => setWr(e.target.value)}
                onBlur={() => { if (wr.trim() !== (writer ?? "")) void save({ writer: wr.trim() }); }} />
         <span className="eyebrow">היד שכתבה את הדפים, לא תמיד המחבר: מעתיק שכתב ספר של אחר הוא הכותב. ממנו המודל לומד לזהות כותבים. ריק: לא ידוע.</span>
+      </label>
+      <label className="grid gap-1.5">
+        <span className="font-medium">הכללים של בדיקת ה-AI</span>
+        <select className="min-h-12 border border-line-strong bg-white px-3" value={rv}
+                onChange={(e) => { void save({ review_rules: e.target.value }); }}>
+          <option value="v1">v1: הכללים הנוכחיים (ברירת מחדל)</option>
+          <option value="v2">v2: נוסח חדש, מחיקות וגרש מול גרשיים (בניסוי)</option>
+        </select>
+        <span className="eyebrow">חל על בדיקות AI הבאות של כתב היד הזה. v1 נשאר ברירת המחדל עד שתוצאת ההשוואה בליקוטי הלכות תראה אחרת.</span>
       </label>
       {msg && <p className={`m-0 ${msg.ok ? "text-muted" : "text-danger"}`} role="status">{msg.text}</p>}
     </div>

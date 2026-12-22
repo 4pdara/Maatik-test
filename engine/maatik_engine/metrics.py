@@ -13,8 +13,16 @@ import unicodedata
 _WS = re.compile(r"\s+")
 
 
-def normalize(s: str) -> str:
-    return _WS.sub(" ", unicodedata.normalize("NFC", s)).strip()
+# For the proofreading count only (22.12.2026, the owner: everything is an error except ׳
+# against ״): every geresh and gershayim sign as one. The models' own CER/WER stays as it was.
+_ONE_QUOTE = str.maketrans({c: "״" for c in "׳״'\"“”‘’"})
+
+
+def normalize(s: str, quotes_same: bool = False) -> str:
+    s = unicodedata.normalize("NFC", s)
+    if quotes_same:
+        s = s.translate(_ONE_QUOTE)
+    return _WS.sub(" ", s).strip()
 
 
 def edit_distance(a, b) -> int:
@@ -30,11 +38,12 @@ def edit_distance(a, b) -> int:
     return prev[-1]
 
 
-def score(pairs: list[tuple[str, str]]) -> dict:
-    """pairs: (engine_text, approved_text) per line. Returns CER/WER over all lines."""
+def score(pairs: list[tuple[str, str]], quotes_same: bool = False) -> dict:
+    """pairs: (engine_text, approved_text) per line. Returns CER/WER over all lines. quotes_same:
+    ׳ and ״ count as one sign (the proofreading count since 22.12.2026)."""
     ce = cn = we = wn = 0
     for hyp, ref in pairs:
-        h, r = normalize(hyp), normalize(ref)
+        h, r = normalize(hyp, quotes_same), normalize(ref, quotes_same)
         ce += edit_distance(h, r)
         cn += len(r)
         hw, rw = h.split(" ") if h else [], r.split(" ") if r else []

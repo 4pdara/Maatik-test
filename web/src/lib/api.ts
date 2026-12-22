@@ -212,8 +212,11 @@ export type Review = {
 export type Learning = {
   name: string; model: string; score_over: number; updated_at: string;
   approved_lines: number; compared_lines: number; reviews: number; vocab_words: number;
-  engine_mistakes: { letters: [string, string, number][]; words: [string, string, number][] };
-  glossary: { abbreviations: [string, number][]; words: [string, number][] };
+  /** [read, approved, times wrong, times the engine read that form (since 22.12.2026)] */
+  engine_mistakes: { letters: [string, string, number, number?][]; words: [string, string, number, number?][] };
+  glossary: { abbreviations: [string, number][]; words: [string, number][]; names?: [string, number][] };
+  /** Which rules the AI check of this manuscript uses (rules_v2.py; v1 is the default). */
+  rules?: string;
   own_mistakes: { from: string; to: string; approved: string; why: string }[];
   decisions: Record<string, { right: number; harmful: number }>;
   kinds_off: string[];

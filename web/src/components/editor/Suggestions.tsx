@@ -3,7 +3,7 @@
 import { useContext } from "react";
 import { BookPlus, Sparkles, X } from "lucide-react";
 import type { Line } from "@/lib/types";
-import { DoubtContext, markClass, markLabel, wordMarks, type AiSuggestion } from "../doubt";
+import { DoubtContext, ToText, markClass, markLabel, wordMarks, type AiSuggestion } from "../doubt";
 import { ICON } from "./shared";
 
 /** The reading suggestions of the active line in one list, beside its writing ("line facing line"
@@ -57,7 +57,7 @@ export function Suggestions({ line, onPickWord, onReplaceWord, onAddWord, onAi, 
                       <button type="button" className="sug-chip sug-ai" disabled={aiBusy}
                               title={`בדיקת AI: החלף את "${m.text}" ב"${m.ai.to}"`} onClick={() => onAi(m.ai!, true)}>
                         <Sparkles size={14} strokeWidth={1.5} aria-label="בדיקת AI" />
-                        <span className="font-text text-[19px]">{m.ai.to}</span>
+                        <span className="font-text text-[19px]"><ToText to={m.ai.to} /></span>
                       </button>
                     )}
                     {onReplaceWord && m.alt.map((a) => (

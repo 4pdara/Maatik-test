@@ -31,6 +31,12 @@ export type DoubtMap = {
  *  in the line is the word itself; the strike is kept beside the text as an erased mark. */
 export const STRIKE = /~~([^~]+?)~~/g;
 export const plainOf = (to: string) => to.replace(STRIKE, "$1");
+/** A correction's words as the AI wrote them, a crossed-out word shown struck (not the ~~ signs). */
+export function ToText({ to }: { to: string }) {
+  const parts = to.split(/(~~[^~]+?~~)/g).filter(Boolean);
+  return <>{parts.map((p, i) => /^~~[^~]+~~$/.test(p)
+    ? <s key={i} className="tmark-erased" title="מחיקה של הכותב">{p.slice(2, -2)}</s> : <span key={i}>{p}</span>)}</>;
+}
 
 /** A word as the dictionary keeps it (maatik_engine/doubt.py form): no niqqud, no punctuation
  *  at its ends, plain quote signs. */

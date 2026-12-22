@@ -6,7 +6,7 @@ import { EngineError, decideReview, getPage, getReview, startReview, waitForJob,
 import type { Line } from "@/lib/types";
 import { Modal } from "./Modal";
 import { LineCrop, WordCrop, useNarrow } from "./StripView";
-import { findWords, spanBox } from "./doubt";
+import { findWords, plainOf, spanBox, ToText } from "./doubt";
 
 const ICON = { size: 18, strokeWidth: 1.5 } as const;
 type Box = [number, number, number, number];
@@ -20,6 +20,7 @@ const GATE: Record<string, string> = {
   kind_off: "סוג תיקון שנדחה הרבה בכתב היד הזה",
   engine_sure: "המנוע בטוח במילה",
   engine_score: "המנוע מוצא שהתיקון לא מתאים לתמונה",
+  ambiguous: "המילה מופיעה בשורה יותר מפעם אחת",
 };
 /** Comes ticked: a clear one (only a space or quote marks moved) that no gate held, or a doubt
  *  of the image-fit check (the owner's pick, 20.12.2026). Never on an approved line. */
@@ -118,7 +119,7 @@ export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, aft
   const place = (it: ReviewItem): { line: Line | undefined; box: Box | null } => {
     const line = byId.get(it.line_id);
     if (!line) return { line, box: null };
-    const words = it.status === "applied" || it.status === "accepted" ? it.to : it.from;
+    const words = it.status === "applied" || it.status === "accepted" ? plainOf(it.to) : it.from;
     const span = findWords(line.text, words);
     let box = span ? spanBox(line, span[0], span[1]) : null;
     if (!box && line.engine_text) {
@@ -234,7 +235,7 @@ function State({ it, busy, onDecide }: Pick<ItemProps, "it" | "busy" | "onDecide
 }
 
 const Before = ({ it }: { it: ReviewItem }) => <bdi className={it.status === "rejected" ? "" : "line-through decoration-[var(--danger)] decoration-1"}>{it.from}</bdi>;
-const After = ({ it }: { it: ReviewItem }) => <bdi className={it.status === "rejected" ? "line-through" : "rv-after"}>{it.to}</bdi>;
+const After = ({ it }: { it: ReviewItem }) => <bdi className={it.status === "rejected" ? "line-through" : "rv-after"}><ToText to={it.to} /></bdi>;
 
 function Row({ it, img, line, box, picked, onToggle, busy, onDecide, onPickLine }: ItemProps) {
   const done = it.status === "applied" || it.status === "accepted";
@@ -313,7 +314,7 @@ function AllLines({ lines, items }: { lines: Line[]; items: ReviewItem[] }) {
         <tbody>
           {body.map((l) => {
             const its = byLine.get(l.id) ?? [];
-            const fixed = its.filter((i) => i.status === "applied" || i.status === "accepted").map((i) => i.to);
+            const fixed = its.filter((i) => i.status === "applied" || i.status === "accepted").map((i) => plainOf(i.to));
             return (
               <tr key={l.id} className={l.status === "approved" ? "bg-[var(--approved-bg)]" : ""}>
                 <td className="num">{lines.indexOf(l) + 1}</td>

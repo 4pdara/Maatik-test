@@ -12,8 +12,8 @@ from tests.test_pagejson import KRAKEN_ALTO
 
 def test_engine_mistakes_counts_letter_swaps_and_words():
     m = rx.engine_mistakes([("דעיל אמר", "לעיל אמר"), ("כדעיל", "כלעיל"), ("דעיל", "לעיל")])
-    assert ["ד", "ל", 3] in m["letters"]
-    assert ["דעיל", "לעיל", 2] in m["words"]
+    assert ["ד", "ל", 3, 3] in m["letters"]          # wrong 3 times, read 3 times
+    assert ["דעיל", "לעיל", 2, 2] in m["words"]
 
 
 def test_glossary_and_package_text():

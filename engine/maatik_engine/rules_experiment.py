@@ -82,8 +82,12 @@ def _pages(ms_dir: Path, numbers: list[int]) -> list[tuple[int, dict, Path]]:
 
 def engine_mistakes(pairs: list[tuple[str, str]], top_letters: int = 25, top_words: int = 30) -> dict:
     """What the engine reads wrong: letter swaps (inside words of the same place) and word pairs,
-    each with how many times, from (reading, approved) pairs of lines."""
+    each with how many times, from (reading, approved) pairs of lines. Each row is [read, approved,
+    times wrong, times the engine read that form] (the last since 22.12.2026, rules v2: a mistake
+    of 3 in 40 is not one of 3 in 3)."""
     letters, words = Counter(), Counter()
+    seen_words = Counter(w for hyp, _ in pairs for w in hyp.split())
+    seen_letters = Counter(c for hyp, _ in pairs for c in hyp if not c.isspace())
     for hyp, ref in pairs:
         hw, rw = hyp.split(), ref.split()
         for op, a1, a2, b1, b2 in SequenceMatcher(None, hw, rw, autojunk=False).get_opcodes():
@@ -96,17 +100,32 @@ def engine_mistakes(pairs: list[tuple[str, str]], top_letters: int = 25, top_wor
                 for op2, c1, c2, d1, d2 in SequenceMatcher(None, h, r, autojunk=False).get_opcodes():
                     if op2 == "replace" and c2 - c1 == d2 - d1 == 1:
                         letters[(h[c1], r[d1])] += 1
-    return {"letters": [[a, b, n] for (a, b), n in letters.most_common(top_letters) if n >= 2],
-            "words": [[a, b, n] for (a, b), n in words.most_common(top_words) if n >= 1]}
+    return {"letters": [[a, b, n, max(n, seen_letters[a])] for (a, b), n in letters.most_common(top_letters) if n >= 2],
+            "words": [[a, b, n, max(n, seen_words[a])] for (a, b), n in words.most_common(top_words) if n >= 1]}
 
 
-def glossary(refs: list[str], top_abbr: int = 60, top_words: int = 60) -> dict:
-    """Abbreviations and frequent words of the approved text, with how many times."""
+# Titles before a person's name in these manuscripts, as letters only (ר׳, מוהר״ר, הרב...): the
+# word after one is taken as a name for the v2 glossary (abbreviations and names only).
+_TITLES = {"ר", "רבי", "רבינו", "הרב", "מוהרר", "מהרר", "הרר", "כמהרר", "כמוהרר", "כהרר", "הרהג", "הגאון",
+           "החכם", "החכם", "הרבני", "מרן", "רבנו"}
+
+
+def glossary(refs: list[str], top_abbr: int = 60, top_words: int = 60, top_names: int = 40) -> dict:
+    """Abbreviations, frequent words and names of the approved text, with how many times. A name
+    is a word without quote marks right after a title (ר׳, מוהר״ר, הרב...). v1 sends the
+    abbreviations and the frequent words; v2 the abbreviations and the names only."""
     toks = [t for r in refs for t in r.split()]
     abbr = Counter(t for t in toks if _ABBR.search(t) and len(review.letters(t)) >= 2)
     common = Counter(t for t in toks if not _ABBR.search(t) and len(t) >= 3)
+    names: Counter = Counter()
+    for r in refs:
+        ws = r.split()
+        for a, b in zip(ws, ws[1:]):
+            if review.letters(a) in _TITLES and not _ABBR.search(b) and len(review.letters(b)) >= 2:
+                names[b] += 1
     return {"abbreviations": [[t, n] for t, n in abbr.most_common(top_abbr)],
-            "words": [[t, n] for t, n in common.most_common(top_words) if n >= 2]}
+            "words": [[t, n] for t, n in common.most_common(top_words) if n >= 2],
+            "names": [[t, n] for t, n in names.most_common(top_names)]}
 
 
 def own_mistakes(judged: list[dict], top: int = 20) -> list[dict]:
@@ -119,8 +138,8 @@ def package_text(mistakes: dict, gloss: dict, own: list[dict]) -> str:
     parts = [OWNER_RULES]
     if mistakes["letters"] or mistakes["words"]:
         lines = ["", "The OCR engine's usual mistakes in this manuscript (OCR -> approved text, times seen on other pages):"]
-        lines += [f"- letter {a} read where the manuscript has {b} ({n})" for a, b, n in mistakes["letters"]]
-        lines += [f"- word \"{a}\" read where the manuscript has \"{b}\" ({n})" for a, b, n in mistakes["words"]]
+        lines += [f"- letter {a} read where the manuscript has {b} ({n})" for a, b, n, *_ in mistakes["letters"]]
+        lines += [f"- word \"{a}\" read where the manuscript has \"{b}\" ({n})" for a, b, n, *_ in mistakes["words"]]
         parts.append("\n".join(lines))
     if gloss["abbreviations"] or gloss["words"]:
         lines = ["", "Glossary of this manuscript (as written in its approved text; keep these forms):"]
@@ -227,7 +246,9 @@ def _judge(fixes: list[dict], hyp: dict, ref: dict) -> tuple[list[dict], dict]:
         corrected[lid], j = pc.apply_fixes(hyp[lid], ref[lid], by_line.get(lid, []))
         judged += [{**x, "approved": ref[lid]} for x in j]
     verdicts = {v: sum(1 for x in judged if x["verdict"] == v) for v in ("right", "harmful", "neutral", "not_applied")}
-    return judged, {"after": score([(corrected[l], ref[l]) for l in ref]), "fixes": len(judged), "verdicts": verdicts}
+    pairs = [(corrected[l], ref[l]) for l in ref]
+    return judged, {"after": score(pairs), "after_quotes_same": score(pairs, quotes_same=True),
+                    "fixes": len(judged), "verdicts": verdicts}
 
 
 def _verdict_alone(f: dict, hyp: dict, ref: dict) -> str:

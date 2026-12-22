@@ -4,6 +4,8 @@ to the person, never written into the text. Nothing here asks an AI.
 
 Gates, each with the name it leaves on the doubt:
 - "ai_doubt"    the proofreader itself marked the correction as doubtful;
+- "ambiguous"   the words it replaces stand more than once in the line, so which one is meant is
+                not known (22.12.2026: never the first one blindly);
 - "big_change"  it changes more than half of the letters of the words it replaces;
 - "number"      it changes a number written in letters (סי"ג, י"א, ס"ז): references stay;
 - "dictionary"  it turns words that are in the approved text of this manuscript into a word
@@ -47,10 +49,24 @@ def _dist(a: str, b: str) -> int:
     return prev[-1]
 
 
-def big_change(frm: str, to: str, limit: float = 0.5) -> bool:
+def inserts_words(frm: str, to: str) -> bool:
+    """Does the correction only add whole words (a word written above the line, or one the engine
+    missed) and keep every word it replaces as it was, in order?"""
+    old, new = frm.split(), review.plain(to).split()
+    if len(new) <= len(old):
+        return False
+    it = iter(new)
+    return all(any(w == x for x in it) for w in old)
+
+
+def big_change(frm: str, to: str, limit: float = 0.5, kind: str | None = None) -> bool:
+    """More than half of the letters changed. Not a correction that only adds whole words of kind
+    "word" (an insertion above the line: 22.12.2026), and not one that only strikes words."""
     if review.mechanical(frm, to):
         return False
-    a, b = review.letters(frm), review.letters(to)
+    if kind == "word" and inserts_words(frm, to):
+        return False
+    a, b = review.letters(frm), review.letters(review.plain(to))
     return bool(a) and _dist(a, b) > limit * max(len(a), len(b))
 
 
@@ -67,7 +83,7 @@ def number_like(word: str) -> bool:
 
 
 def touches_number(frm: str, to: str) -> bool:
-    return any(number_like(t) for t in frm.split()) and review.letters(frm) != review.letters(to)
+    return any(number_like(t) for t in frm.split()) and review.letters(frm) != review.letters(review.plain(to))
 
 
 def dictionary_brake(frm: str, to: str, vocab: set[str]) -> bool:
@@ -75,7 +91,7 @@ def dictionary_brake(frm: str, to: str, vocab: set[str]) -> bool:
     if not vocab or review.mechanical(frm, to):
         return False
     old = [review.letters(w) for w in frm.split()]
-    new = [review.letters(w) for w in to.split()]
+    new = [review.letters(w) for w in review.plain(to).split()]
     return all(w in vocab for w in old if w) and any(w and w not in vocab for w in new)
 
 
@@ -134,7 +150,9 @@ class Gates:
         frm, to = fix["from"], fix["to"]
         if fix.get("doubt"):
             return "ai_doubt"
-        if big_change(frm, to):
+        if fix.get("ambiguous") or (line_text and review.occurrences(line_text, frm) > 1):
+            return "ambiguous"
+        if big_change(frm, to, kind=fix.get("kind")):
             return "big_change"
         if touches_number(frm, to):
             return "number"
@@ -148,7 +166,7 @@ class Gates:
             if idx and all(i < len(confs) and confs[i] >= self.sure_at for i in idx):
                 return "engine_sure"
         if self.score_over is not None and self.score is not None:
-            after = review.replace_once(line_text, frm, to)
+            after = review.replace_once(line_text, frm, review.plain(to))
             if after is not None:
                 d = self.score(fix["line_id"], after) - self.score(fix["line_id"], line_text)
                 if d > self.score_over:

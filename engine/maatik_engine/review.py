@@ -79,6 +79,54 @@ SCHEMA = {
 _QUOTES = str.maketrans({"״": '"', "“": '"', "”": '"', "׳": "'", "‘": "'", "’": "'"})
 
 
+# A word the writer crossed out, as the v2 rules have the AI write it in "to" (22.12.2026): the
+# text keeps the word, and the strike is kept beside the text as an erased mark (textmarks.py).
+STRIKE = re.compile(r"~~([^~]+?)~~")
+# Geresh and gershayim are one sign for the owner's count (22.12.2026: everything is an error
+# except ׳ against ״).
+_ONE_QUOTE = str.maketrans({c: "״" for c in "׳״'\"“”‘’"})
+
+
+def plain(to: str) -> str:
+    """The text a correction puts in the line: its words without the strike signs."""
+    return STRIKE.sub(r"\1", to or "")
+
+
+def struck(to: str) -> list[str]:
+    """The words a correction says the writer crossed out."""
+    return [m.group(1).strip() for m in STRIKE.finditer(to or "")]
+
+
+def strike_ok(to: str) -> bool:
+    """Strike signs only around whole words, and no stray ~ left."""
+    if "~" not in (to or ""):
+        return True
+    if "~" in STRIKE.sub("", to):
+        return False
+    for m in STRIKE.finditer(to):
+        a, b = m.start(), m.end()
+        inner = m.group(1)
+        if inner != inner.strip() or (a > 0 and not to[a - 1].isspace()) or (b < len(to) and not to[b].isspace()):
+            return False
+    return True
+
+
+def same_but_quotes(a: str, b: str) -> bool:
+    """The same text once ׳ and ״ count as one sign (a change the owner does not count)."""
+    norm = lambda s: " ".join(unicodedata.normalize("NFC", s or "").translate(_ONE_QUOTE).split())
+    return norm(a) == norm(b)
+
+
+def occurrences(text: str, frm: str) -> int:
+    """How many times `frm` stands in `text` as whole words (same rule as _find)."""
+    n = 0
+    for m in re.finditer(re.escape(frm), text or ""):
+        a, b = m.start(), m.end()
+        if (a == 0 or text[a - 1].isspace()) and (b == len(text) or text[b].isspace() or not text[b].isalpha()):
+            n += 1
+    return n
+
+
 def letters(s: str) -> str:
     """The letters of a text: no spaces, no quote marks, no punctuation."""
     s = unicodedata.normalize("NFC", s or "").translate(_QUOTES)
@@ -97,8 +145,9 @@ def expands_abbreviation(frm: str, to: str) -> bool:
 
 
 def mechanical(frm: str, to: str) -> bool:
-    """Does the correction keep every letter, in order, and change only spaces and quote marks?"""
-    return bool(frm.strip()) and frm != to and letters(frm) == letters(to)
+    """Does the correction keep every letter, in order, and change only spaces and quote marks?
+    A strike is not: it is a reading of the scan, never ticked in advance."""
+    return bool(frm.strip()) and frm != to and not struck(to) and letters(frm) == letters(to)
 
 
 def _find(text: str, frm: str) -> int:
@@ -113,6 +162,57 @@ def _find(text: str, frm: str) -> int:
 def replace_once(text: str, frm: str, to: str) -> str | None:
     i = _find(text, frm)
     return None if i < 0 else text[:i] + to + text[i + len(frm):]
+
+
+def apply_to_line(line: dict, frm: str, to: str) -> bool:
+    """Put a correction into a line: its words in the text (without strike signs), and each word
+    it says was crossed out as an erased mark beside the text. False when `frm` is not there."""
+    from . import textmarks
+
+    text = line.get("text") or ""
+    i = _find(text, frm)
+    if i < 0:
+        return False
+    new = plain(to)
+    line["text"] = text[:i] + new + text[i + len(frm):]
+    marks = textmarks.clean(text, line.get("marks")) or []
+    # the marks after the change keep their place by their own text (textmarks.clean)
+    taken = []
+    for w in struck(to):
+        j = _find(new, w)
+        while j >= 0 and any(a <= j < b for a, b in taken):
+            k = _find(new[j + 1:], w)
+            j = -1 if k < 0 else j + 1 + k
+        if j >= 0:
+            taken.append((j, j + len(w)))
+            marks.append({"kind": "erased", "start": i + j, "end": i + j + len(w), "t": w, "box": None})
+    cleaned = textmarks.clean(line["text"], marks)
+    if cleaned:
+        line["marks"] = cleaned
+    else:
+        line.pop("marks", None)
+    return True
+
+
+def undo_on_line(line: dict, frm: str, to: str) -> bool:
+    """Take a correction back: its words back to `frm`, and the strikes it added off."""
+    from . import textmarks
+
+    text = line.get("text") or ""
+    new = plain(to)
+    i = _find(text, new)
+    if i < 0:
+        return False
+    gone = {w for w in struck(to)}
+    marks = [m for m in (line.get("marks") or [])
+             if not (m.get("kind") == "erased" and m.get("t") in gone and i <= m.get("start", -1) < i + len(new))]
+    line["text"] = text[:i] + frm + text[i + len(new):]
+    cleaned = textmarks.clean(line["text"], marks)
+    if cleaned:
+        line["marks"] = cleaned
+    else:
+        line.pop("marks", None)
+    return True
 
 
 def bands(lines: list[dict], size: int = BAND) -> list[list[dict]]:
@@ -140,20 +240,33 @@ def band_jpeg(img_path: Path, band: list[dict], pad: int = 16) -> bytes:
 
 def clean_fixes(raw: list, band: list[dict]) -> list[dict]:
     """Keep the corrections that fit: a line of the band, `from` really in that line's text,
-    something changed, no more than MAX_ADDED_LETTERS letters added."""
+    something changed, strike signs only around whole words, not only ׳ against ״. The same
+    words more than once in the line are marked `ambiguous` (fix_gates holds them as doubts)."""
     out = []
     for f in raw or []:
         if not isinstance(f, dict) or not isinstance(f.get("line"), int) or not 1 <= f["line"] <= len(band):
             continue
         l = band[f["line"] - 1]
         frm, to = str(f.get("from") or "").strip(), str(f.get("to") or "").strip()
-        if not frm or not to or frm == to or _find(l.get("text") or "", frm) < 0:
+        text = l.get("text") or ""
+        if not frm or not to or frm == to or _find(text, frm) < 0:
             continue
-        if expands_abbreviation(frm, to):
+        # ~~word~~: a word the writer crossed out (v2); only around whole words
+        if not strike_ok(to) or not plain(to).strip():
+            continue
+        if expands_abbreviation(frm, plain(to)):
+            continue
+        # only ׳ against ״: not an error for the owner (22.12.2026)
+        if not struck(to) and same_but_quotes(frm, to):
             continue
         kind = f.get("kind") if f.get("kind") in KINDS else "word"
-        out.append({"line_id": l["id"], "from": frm, "to": to, "kind": kind, "why": str(f.get("why") or "")[:200],
-                    "mechanical": mechanical(frm, to)})
+        fix = {"line_id": l["id"], "from": frm, "to": to, "kind": kind, "why": str(f.get("why") or "")[:200],
+               "mechanical": mechanical(frm, to)}
+        # the same words more than once in the line: which one is meant is not known, so it is
+        # never put in by itself (a code gate makes it a doubt), and never the first one blindly
+        if occurrences(text, frm) > 1:
+            fix["ambiguous"] = True
+        out.append(fix)
     return out
 
 
@@ -244,11 +357,9 @@ def decide(review: dict, page: dict, accept: list[str], reject: list[str], by: s
     for it in review.get("items", []):
         l = by_id.get(it["line_id"])
         if it["id"] in accept and it["status"] in ("suggested", "rejected"):
-            new = replace_once(l.get("text") or "", it["from"], it["to"]) if l else None
-            if new is None:
+            if not l or not apply_to_line(l, it["from"], it["to"]):
                 out["missing"].append(it["id"])
                 continue
-            l["text"] = new
             # with its reason, for the editor's hover on the changed words (22.12.2026)
             l.setdefault("ai_fixes", []).append({"from": it["from"], "to": it["to"], "kind": it["kind"], "at": now, "by": by or "owner",
                                                  "why": it.get("why") or ""})
@@ -256,11 +367,9 @@ def decide(review: dict, page: dict, accept: list[str], reject: list[str], by: s
             out["accepted"] += 1
         elif it["id"] in reject:
             if it["status"] in ("applied", "accepted"):
-                back = replace_once(l.get("text") or "", it["to"], it["from"]) if l else None
-                if back is None:
+                if not l or not undo_on_line(l, it["from"], it["to"]):
                     out["missing"].append(it["id"])
                     continue
-                l["text"] = back
                 l["ai_fixes"] = [x for x in l.get("ai_fixes", []) if not (x["from"] == it["from"] and x["to"] == it["to"])] or None
                 if l["ai_fixes"] is None:
                     l.pop("ai_fixes")

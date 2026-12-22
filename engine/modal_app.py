@@ -1968,15 +1968,19 @@ REVIEW_EXPERIMENT_USD_PER_PAGE = 0.34
 
 
 def _page_scorer(slug: str, pg: dict, work: Path):
-    """The engine's score of a line's text under the active general model (the image-fit check),
-    or None when the model or kraken does not allow it (that gate is then off)."""
+    """(scorer, model name): the engine's score of a line's text under the model that reads this
+    manuscript now (its calibrated model when it has one: 22.12.2026, before that the general
+    model), or (None, name) when the model or kraken does not allow it (that gate is then off)."""
     from maatik_engine import pagejson as pj
     from maatik_engine import rules_experiment as rx
-    from maatik_engine import shared
 
-    hit = shared.active_weights(SHARED, "general")
-    if not hit:
-        return None
+    try:
+        weights, name = _active_weights(slug)
+    except Exception as e:  # noqa: BLE001
+        print(json.dumps({"engine_score_off": f"{type(e).__name__}"[:200]}))
+        return None, None
+    if not Path(weights).exists():
+        return None, name
     work.mkdir(parents=True, exist_ok=True)
     img = _page_dir(slug) / pg["image"]["file"]
     link = work / pg["image"]["file"]
@@ -1984,10 +1988,10 @@ def _page_scorer(slug: str, pg: dict, work: Path):
         link.symlink_to(img)
     alto = work / f"{Path(pg['image']['file']).stem}.xml"
     alto.write_text(pj.to_alto(pg), encoding="utf-8")
-    scorer, err = rx.engine_scorer(Path(hit[0]), [alto])
+    scorer, err = rx.engine_scorer(Path(weights), [alto])
     if err:
         print(json.dumps({"engine_score_off": err[:200]}))
-    return scorer
+    return scorer, name
 
 
 @app.function(image=proofread_image, volumes={DATA.as_posix(): volume},
@@ -2022,9 +2026,9 @@ def review_page(slug: str, page: int, asked_by: str | None = None) -> dict:
     error, review = None, None
     try:
         with tempfile.TemporaryDirectory() as tmp:
-            scorer = _page_scorer(slug, pg, Path(tmp))
+            scorer, reader = _page_scorer(slug, pg, Path(tmp))
             review, _ = ln.run_review(copy.deepcopy(pg), _page_dir(slug) / pg["image"]["file"], _ms_dir(slug),
-                                      asked_by, scorer=scorer)
+                                      asked_by, scorer=scorer, reader=reader)
     except Exception as e:  # noqa: BLE001 - a Hebrew message for the owner
         error = str(e) if isinstance(e, RuntimeError) else f"הבדיקה נכשלה: {type(e).__name__}"
     usd = (review or {}).get("usd", 0.0)
@@ -2395,7 +2399,7 @@ def api():
                 "active_model": m.get("active_model"), "split": m.get("split"),
                 "page_labels": m.get("page_labels", {}), "script_type": m.get("script_type"),
                 "training_permission": m.get("training_permission", "none"), "writer": m.get("writer"),
-                "page_writers": m.get("page_writers", {}),
+                "page_writers": m.get("page_writers", {}), "review_rules": m.get("review_rules") or "v1",
                 "deleted_pages": [d for d in m.get("deleted_pages", []) if not d.get("restored_at")],
                 "has_transcription": any((d / "transcription").glob("*")),
                 "transcription_marks": m.get("transcription_marks") or {},
@@ -2440,6 +2444,14 @@ def api():
             if len(w) > 200:
                 raise HTTPException(status_code=422, detail="שם הכותב: עד 200 תווים")
             m["writer"] = w or None
+        if "review_rules" in body:
+            # Which rules the AI check of this manuscript uses (maatik_engine/rules_v2.py, test
+            # site, 22.12.2026): v1 stays the default until the A/B says otherwise.
+            from maatik_engine import rules_v2
+
+            if body["review_rules"] not in rules_v2.VERSIONS:
+                raise HTTPException(status_code=422, detail="גרסת כללים לא מוכרת")
+            m["review_rules"] = body["review_rules"]
         if "page_writers" in body:
             # Who wrote each page, where a manuscript has more than one hand (letters, documents):
             # {"12": "name"}; an empty name removes the page's own writer (the manuscript's applies).
@@ -2466,7 +2478,7 @@ def api():
             build_writer_index.spawn(actor(request))
         return {"name": m.get("name"), "page_labels": m.get("page_labels", {}), "script_type": m.get("script_type"),
                 "training_permission": m.get("training_permission", "none"), "writer": m.get("writer"),
-                "page_writers": m.get("page_writers", {})}
+                "page_writers": m.get("page_writers", {}), "review_rules": m.get("review_rules") or "v1"}
 
     @web.post("/v1/manuscripts/{slug}/recognize-all")
     def recognize_all(slug: str, request: Request):
@@ -3165,7 +3177,7 @@ def api():
         data = _read_json(d / ln.LEARN_DIR / "lists.json") or ln.build(d)
         meta = _read_json(d / "manuscript.json") or {}
         return {**data, "name": meta.get("name") or slug, "model": REVIEW_MODEL,
-                "score_over": ln.SITE_SCORE_OVER}
+                "score_over": data.get("score_over"), "rules": ln.rules_of(d)}
 
     @web.get("/v1/manuscripts/{slug}/error-report")
     def get_error_report(slug: str):

@@ -196,7 +196,7 @@ def apply_fixes(hyp: str, ref: str, fixes: list[dict]) -> tuple[str, list[dict]]
     as it stands when it is taken: right, harmful or neither (same distance to the approved text)."""
     cur, judged = hyp, []
     for f in fixes:
-        new = review.replace_once(cur, f["from"], f["to"])
+        new = review.replace_once(cur, f["from"], review.plain(f["to"]))   # a strike keeps the word
         if new is None:
             judged.append({**f, "verdict": "not_applied"})
             continue
