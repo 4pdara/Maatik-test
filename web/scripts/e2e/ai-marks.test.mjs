@@ -31,12 +31,18 @@ async function run(width, height, label) {
   await page.fill("input[name=password]", "secret-password-1");
   await page.getByRole("button", { name: "כניסה" }).click();
   await page.waitForURL(`${BASE}/`);
-  await page.evaluate(() => { localStorage.setItem("maatik-mode", "side"); localStorage.setItem("maatik-side-view", "page"); });
+  await page.evaluate(() => { localStorage.setItem("maatik-mode", "side"); localStorage.setItem("maatik-side-view", "lines"); });
   await page.goto(`${BASE}/m/demo/p/1`, { waitUntil: "networkidle" });
   await page.locator("textarea").first().waitFor({ timeout: 15000 });
   await page.waitForTimeout(800);
 
-  const row = (id) => page.locator(`[data-id="${id}"]`).filter({ visible: true }).first();
+  const row = (id) => page.locator(`[data-id="${id}"]`).first();
+  // what the page holds, for a failure's log
+  const seen = await page.evaluate(() => ({ rows: document.querySelectorAll("[data-id]").length,
+    aiq: document.querySelectorAll(".doubt-aiq").length, ai: document.querySelectorAll(".doubt-ai").length,
+    applied: document.querySelectorAll(".ai-applied").length, erased: document.querySelectorAll(".tmark-erased").length,
+    title: document.title, h1: document.querySelector("h1")?.textContent ?? "" }));
+  console.log(`${label}: ${JSON.stringify(seen)}`);
   // Line 3 in the list: the doubt amber, the offer dashed, the split that went in highlighted.
   const r3 = row(L3);
   await r3.scrollIntoViewIfNeeded().catch(() => {});

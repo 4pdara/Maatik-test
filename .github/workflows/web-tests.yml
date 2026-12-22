@@ -54,4 +54,4 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - if: failure()
-        run: tail -50 mock.log next.log mock-review.log || true
+        run: tail -n 50 mock.log next.log mock-review.log || true
