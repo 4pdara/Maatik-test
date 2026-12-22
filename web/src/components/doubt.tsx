@@ -5,14 +5,32 @@ import type { Line, Page, Word } from "@/lib/types";
 import { UNSURE_BELOW } from "@/lib/types";
 import { cleanMarks, markTitle } from "@/lib/textmarks";
 
-export type Level = "high" | "check" | "ai";
+/** "ai": a correction the AI check offers, not decided yet. "aidoubt": one it offers only as a
+ *  doubt (the AI was unsure, or a code gate held it back), not decided yet: amber, like the
+ *  engine's doubts (the owner, 22.12.2026). */
+export type Level = "high" | "check" | "ai" | "aidoubt";
+export const isAiLevel = (l: Level | string) => l === "ai" || l === "aidoubt";
 /** A correction the AI review of the page offers on a line (engine/maatik_engine/review.py),
- *  not taken or turned down yet: `from` as the line reads, `to` as Claude sees it in the scan. */
-export interface AiSuggestion { id: string; from: string; to: string; why: string; kind_label: string; mechanical: boolean }
+ *  not taken or turned down yet: `from` as the line reads, `to` as the AI sees it in the scan.
+ *  doubt: offered only as a doubt (gate: why). */
+export interface AiSuggestion {
+  id: string; from: string; to: string; why: string; kind_label: string; mechanical: boolean;
+  doubt?: boolean; gate?: string;
+}
+/** A correction of the AI check that went into the line (taken by a person): what it replaced
+ *  and why, for the soft highlight and its hover (the owner, 22.12.2026). */
+export interface AiApplied { from: string; to: string; why: string; kind_label: string }
 /** The engine's doubt marks for a page (per line, one entry per word the engine read), the
- *  words in the dictionary, which are never marked (as their dictionary form, see formOf), and
- *  the AI review's offered corrections, per line id. */
-export type DoubtMap = { marks: Page["doubt"]; known: Set<string>; ai?: Map<string, AiSuggestion[]> } | undefined;
+ *  words in the dictionary, which are never marked (as their dictionary form, see formOf), the
+ *  AI review's offered corrections, per line id, and its corrections that were taken. */
+export type DoubtMap = {
+  marks: Page["doubt"]; known: Set<string>; ai?: Map<string, AiSuggestion[]>; applied?: Map<string, AiApplied[]>;
+} | undefined;
+
+/** A crossed-out word as the AI writes it in a correction ("~~אמר~~", rules v2): the text it puts
+ *  in the line is the word itself; the strike is kept beside the text as an erased mark. */
+export const STRIKE = /~~([^~]+?)~~/g;
+export const plainOf = (to: string) => to.replace(STRIKE, "$1");
 
 /** A word as the dictionary keeps it (maatik_engine/doubt.py form): no niqqud, no punctuation
  *  at its ends, plain quote signs. */
@@ -24,9 +42,12 @@ export const DoubtContext = createContext<DoubtMap>(undefined);
 
 export interface Mark {
   text: string; level: Level; start: number; end: number; box: Word["box"]; alt: string[]; joined: boolean;
-  /** A word the AI review says was read wrong, and what it reads there (level "ai"). */
+  /** A word the AI review says was read wrong, and what it reads there (level "ai" or "aidoubt"). */
   ai?: AiSuggestion;
 }
+
+/** A part of a line that a correction of the AI check changed (taken by a person). */
+export interface AppliedMark { start: number; end: number; text: string; from: string; to: string; why: string; kind_label: string }
 
 /** Where `words` stand in `text` as whole words, [start, end), the first time not inside one of
  *  `taken` (same rule as the engine's review._find); null when they are not there. */
@@ -90,10 +111,37 @@ export function wordMarks(l: Line, doubt: DoubtMap): Mark[] {
     // The dictionary's readings of the same word stay with it (the suggestions list shows both
     // together, the AI's in its own colour: Moti Ovadia, 15.12.2026).
     const alt = [...new Set(out.filter((m) => m.start < span[1] && span[0] < m.end).flatMap((m) => m.alt))].filter((a) => a !== s.to);
-    ai.push({ text: l.text.slice(span[0], span[1]), level: "ai", start: span[0], end: span[1], box: spanBox(l, span[0], span[1]), alt, joined: false, ai: s });
+    ai.push({ text: l.text.slice(span[0], span[1]), level: s.doubt ? "aidoubt" : "ai", start: span[0], end: span[1], box: spanBox(l, span[0], span[1]), alt, joined: false, ai: s });
   }
   return [...out.filter((m) => !ai.some((a) => m.start < a.end && a.start < m.end)), ...ai].sort((a, b) => a.start - b.start);
 }
+
+/** The parts of a line that corrections of the AI check changed, as the line reads now (the
+ *  correction's words found again in the text; one that was edited away is not marked). From the
+ *  line's own record (ai_fixes, kept on the page), with the reason from the review when the line
+ *  record has none. On approved lines too: it says what the AI changed, it asks for nothing. */
+export function appliedMarks(l: Line, doubt: DoubtMap): AppliedMark[] {
+  const fixes = (l.ai_fixes ?? []).filter((f) => f.to && !f.kind.startsWith("signature"));
+  if (!fixes.length || !l.text) return [];
+  const known = doubt?.applied?.get(l.id) ?? [];
+  const taken: [number, number][] = [];
+  const out: AppliedMark[] = [];
+  // The newest first: a later correction over an earlier one is the one that holds now.
+  for (const f of [...fixes].reverse()) {
+    const to = plainOf(f.to);
+    const span = findWords(l.text, to, taken);
+    if (!span) continue;
+    taken.push(span);
+    const r = known.find((k) => k.from === f.from && (k.to === f.to || plainOf(k.to) === to));
+    out.push({ start: span[0], end: span[1], text: l.text.slice(span[0], span[1]), from: f.from, to: f.to,
+               why: f.why || r?.why || "", kind_label: r?.kind_label ?? "" });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/** What the hover of a word the AI check changed says: what was there and why. */
+export const appliedTitle = (m: Pick<AppliedMark, "from" | "why" | "kind_label">) =>
+  `בדיקת AI שינתה. היה: "${m.from}"` + (m.kind_label ? ` · ${m.kind_label}` : "") + (m.why ? ` · ${m.why}` : "");
 
 function dictionaryMarks(l: Line, doubt: DoubtMap): Mark[] {
   const marks = doubt?.marks?.[l.id];
@@ -137,14 +185,16 @@ export function matchWords(engine: string[], now: string[]): (number | null)[] {
 
 /** What a mark says: the AI review reads otherwise, probably wrong, worth a look, or two words read as one. */
 export const markLabel = (m: Pick<Mark, "level" | "joined">) =>
-  m.level === "ai" ? "בדיקת AI" : m.joined ? "אולי חסר רווח" : m.level === "high" ? "כנראה שגוי" : "כדאי לבדוק";
+  m.level === "aidoubt" ? "ספק של בדיקת AI" : m.level === "ai" ? "בדיקת AI" : m.joined ? "אולי חסר רווח" : m.level === "high" ? "כנראה שגוי" : "כדאי לבדוק";
 
 /** The class of a marked word in text, and behind the text field. */
-export const markClass = (level: Level) => (level === "ai" ? "doubt-ai" : level === "high" ? "doubt-high" : "doubt-word");
-export const fieldMarkClass = (level: Level) => (level === "ai" ? "fmark fmark-ai" : level === "high" ? "fmark fmark-high" : "fmark");
+export const markClass = (level: Level) =>
+  level === "aidoubt" ? "doubt-aiq" : level === "ai" ? "doubt-ai" : level === "high" ? "doubt-high" : "doubt-word";
+export const fieldMarkClass = (level: Level) =>
+  level === "aidoubt" ? "fmark fmark-aiq" : level === "ai" ? "fmark fmark-ai" : level === "high" ? "fmark fmark-high" : "fmark";
 
 /** The dictionary's marks only: the words the dictionary and the engine are unsure of. */
-export const dictionaryOnly = (marks: Mark[]) => marks.filter((m) => m.level !== "ai");
+export const dictionaryOnly = (marks: Mark[]) => marks.filter((m) => !isAiLevel(m.level));
 
 
 /** Where the first marked word sits in the line's text, as [start, end), or null. */
@@ -153,16 +203,19 @@ export function firstDoubtSpan(l: Line, doubt: DoubtMap): [number, number] | nul
   return m ? [m.start, m.end] : null;
 }
 
-/** The line text with the marked words: red for "probably wrong", amber for "worth a look". */
+/** The line text with the marked words: red for "probably wrong", amber for "worth a look" and
+ *  for the AI check's doubts, the AI check's offers dashed, and a soft highlight on what the AI
+ *  check changed (its hover says what was there and why). Words nobody touched stay plain. */
 export function MarkedText({ line }: { line: Line }) {
   const doubt = useContext(DoubtContext);
   const marks = wordMarks(line, doubt);
+  const applied = appliedMarks(line, doubt).filter((a) => !marks.some((m) => m.start < a.end && a.start < m.end));
   if (!line.text) return <span className="text-muted">(שורה ריקה)</span>;
   const tm = cleanMarks(line.text, line.marks) ?? [];
-  if (!marks.length && !tm.length) return <>{line.text}</>;
-  // Cut the text at the ends of every mark of both kinds (doubt, and erased words / holes).
+  if (!marks.length && !tm.length && !applied.length) return <>{line.text}</>;
+  // Cut the text at the ends of every mark of all kinds (doubt, AI changes, erased words / holes).
   const cuts = new Set<number>([0, line.text.length]);
-  for (const m of [...marks, ...tm]) { cuts.add(m.start); cuts.add(m.end); }
+  for (const m of [...marks, ...tm, ...applied]) { cuts.add(m.start); cuts.add(m.end); }
   const at = [...cuts].sort((a, b) => a - b);
   const out: React.ReactNode[] = [];
   for (let i = 0; i < at.length; i++) {
@@ -171,9 +224,11 @@ export function MarkedText({ line }: { line: Line }) {
     if (i === at.length - 1) break;
     const a = at[i], b = at[i + 1], text = line.text.slice(a, b);
     const d = marks.find((m) => m.start <= a && b <= m.end);
+    const ap = applied.find((m) => m.start <= a && b <= m.end);
     const t = tm.find((m) => m.start < m.end && m.start <= a && b <= m.end);
     let node: React.ReactNode = text;
-    if (d) node = <span className={markClass(d.level)} title={d.ai ? `בדיקת AI: ${d.ai.to}` : markLabel(d)}>{node}</span>;
+    if (d) node = <span className={markClass(d.level)} title={d.ai ? `${markLabel(d)}: ${d.ai.to}${d.ai.why ? ` · ${d.ai.why}` : ""}` : markLabel(d)}>{node}</span>;
+    else if (ap) node = <span className="ai-applied" title={appliedTitle(ap)}>{node}</span>;
     if (t) node = <span className={`tmark-text tmark-${t.kind}`} title={markTitle(t)}>{node}</span>;
     out.push(<span key={`s${i}`}>{node}</span>);
   }

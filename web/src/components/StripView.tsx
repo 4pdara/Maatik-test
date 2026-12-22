@@ -118,9 +118,10 @@ export function LineCrop({ img, line, maxHeight, minHeight = 0, marks = true, la
         if (z <= a) continue;
         // Under the word: its baseline there, or, without a baseline, the bottom of its box.
         const ya = (baselineAt(line, a) ?? wy + wh) + below, yz = (baselineAt(line, z) ?? wy + wh) + below;
-        const high = m.level === "high", ai = m.level === "ai";
+        const high = m.level === "high", aiq = m.level === "aidoubt", ai = m.level === "ai" || aiq;
         g.lineWidth = (high || ai ? 3 : 2.5) / scale;
-        g.strokeStyle = ai ? (css.getPropertyValue("--accent").trim() || "#1e3557")
+        g.strokeStyle = aiq ? (css.getPropertyValue("--doubt-line").trim() || "#8a5a00")
+          : ai ? (css.getPropertyValue("--accent").trim() || "#1e3557")
           : high ? (css.getPropertyValue("--danger").trim() || "#9b2c1f") : (css.getPropertyValue("--doubt-line").trim() || "#8a5a00");
         g.setLineDash(ai ? [8 / scale, 5 / scale] : []);
         g.beginPath();

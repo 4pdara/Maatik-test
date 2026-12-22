@@ -249,7 +249,9 @@ def decide(review: dict, page: dict, accept: list[str], reject: list[str], by: s
                 out["missing"].append(it["id"])
                 continue
             l["text"] = new
-            l.setdefault("ai_fixes", []).append({"from": it["from"], "to": it["to"], "kind": it["kind"], "at": now, "by": by or "owner"})
+            # with its reason, for the editor's hover on the changed words (22.12.2026)
+            l.setdefault("ai_fixes", []).append({"from": it["from"], "to": it["to"], "kind": it["kind"], "at": now, "by": by or "owner",
+                                                 "why": it.get("why") or ""})
             it["status"], it["decided_by"], it["decided_at"] = "accepted", by, now
             out["accepted"] += 1
         elif it["id"] in reject:

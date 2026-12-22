@@ -117,6 +117,12 @@ body {
   .doubt-high { background: rgba(155, 44, 31, 0.12); border-block-end: 2px solid var(--danger); color: var(--ink); padding-inline: 2px; }
   /* a word the AI review reads otherwise (the one accent colour, dashed: not the dictionary's marks) */
   .doubt-ai { background: var(--accent-tint); border-block-end: 2px dashed var(--accent); color: var(--ink); padding-inline: 2px; }
+  /* The AI check's doubts not decided yet: amber like the engine's doubts, dashed (22.12.2026). */
+  .doubt-aiq { background: var(--doubt-bg); border-block-end: 2px dashed var(--doubt-line); color: var(--ink); padding-inline: 2px; }
+  .fmark-aiq { background: var(--doubt-bg); box-shadow: none; background-image: linear-gradient(to left, var(--doubt-line) 60%, transparent 60%); background-size: 8px 2px; background-repeat: repeat-x; background-position: bottom; }
+  /* What the AI check changed and a person took: a soft highlight, no line (hover says what was there). */
+  .ai-applied { background: var(--accent-tint); border-radius: 2px; padding-inline: 1px; }
+  .fmark-applied { background: var(--accent-tint); box-shadow: none; }
   .fmark-ai { background: var(--accent-tint); box-shadow: none; background-image: linear-gradient(to left, var(--accent) 60%, transparent 60%); background-size: 8px 2px; background-repeat: repeat-x; background-position: bottom; }
   /* Erased words and holes in the paper (marked by the editor, 16.12.2026). Behind the field, like
      the doubt marks: the typed letters stay as they are, the mark is drawn under them. Erased: a
@@ -178,6 +184,7 @@ body {
   .wbox-high { fill: none; stroke: var(--danger); stroke-width: 3.5; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
   .tbox-erased { fill: rgba(107, 98, 87, 0.10); stroke: var(--ink-muted); stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
   .tbox-hole { fill: none; stroke: var(--ink-muted); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+  .wbox-aiq { fill: none; stroke: var(--doubt-line); stroke-width: 3; stroke-dasharray: 8 5; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
   .wbox-ai { fill: none; stroke: var(--accent); stroke-width: 3; stroke-dasharray: 8 5; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
   /* "Marks on the scan" off: only the current line's outline stays, thin. */
   .marks-off .ln { fill: transparent; stroke: transparent; }

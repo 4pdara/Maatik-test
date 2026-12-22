@@ -59,6 +59,7 @@ def test_run_applies_nothing_until_the_owner_takes_it(monkeypatch):
     assert out == {"accepted": 2, "undone": 0, "rejected": 0, "missing": []}
     assert lines[0]["text"] == "כי חטאנו ראשינו" and lines[0]["engine_text"] == "כיחטאנו ראשינן"
     assert lines[0]["status"] == "pending"                           # taking a fix never approves the line
+    assert {f["from"]: "why" in f for f in lines[0]["ai_fixes"]} == {"כיחטאנו": True, "ראשינן": True}  # for the editor's hover
     out = rv.decide(review, page, accept=[], reject=[ids["כיחטאנו"]])
     assert out == {"accepted": 0, "undone": 1, "rejected": 0, "missing": []}
     assert lines[0]["text"] == "כיחטאנו ראשינו"

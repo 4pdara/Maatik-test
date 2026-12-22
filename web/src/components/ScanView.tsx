@@ -279,7 +279,7 @@ export function ScanView({
           ))}
           {marks && doubt.map((w, i) => (
             // Under the word, a little below its box: the writing itself stays clear.
-            <line key={i} className={w.level === "ai" ? "wbox-ai" : w.level === "high" ? "wbox-high" : "wbox"} x1={w.box![0]} x2={w.box![0] + w.box![2]}
+            <line key={i} className={w.level === "aidoubt" ? "wbox-aiq" : w.level === "ai" ? "wbox-ai" : w.level === "high" ? "wbox-high" : "wbox"} x1={w.box![0]} x2={w.box![0] + w.box![2]}
                   y1={w.box![1] + w.box![3] + 6 * k} y2={w.box![1] + w.box![3] + 6 * k} />
           ))}
           {lines.flatMap((l) => (l.marks ?? []).filter((m) => m.box).map((m, j) => (

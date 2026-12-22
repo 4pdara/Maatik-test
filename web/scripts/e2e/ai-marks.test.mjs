@@ -1,0 +1,84 @@
+// The AI check's marks in the editor (the owner, 22.12.2026: "צריך שיהיה הזרחה של המילים האלו"):
+// a doubt not decided yet in amber, an offer not decided yet dashed, a correction that went in with a
+// soft highlight whose hover says what was there and why, a crossed-out word with a strike, and the
+// words nobody touched plain. Against the mock engine run with MOCK_REVIEW=1, at 1440 and 390, with
+// screenshots in SHOTS (default /tmp/ai-marks). Exits 1 on the first failure.
+//   MOCK_REVIEW=1 python scripts/e2e/mock_engine.py &  node scripts/e2e/ai-marks.test.mjs
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+const { chromium } = createRequire(import.meta.url)("playwright");
+
+const BASE = process.env.BASE || "http://127.0.0.1:3100";
+const SHOTS = process.env.SHOTS || "/tmp/ai-marks";
+mkdirSync(SHOTS, { recursive: true });
+let failed = 0;
+function check(ok, what) {
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
+  if (!ok) failed++;
+}
+
+const L3 = "l_000000000002"; // "לומר כל נדרי ..." (an offer, a doubt, a split taken)
+const L4 = "l_000000000003"; // "וסלחת לעוננו ולחטאתנו" (a crossed-out word taken)
+
+async function run(width, height, label) {
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ viewport: { width, height } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`${BASE}/login`);
+  await page.fill("input[name=username]", "owner");
+  await page.fill("input[name=password]", "secret-password-1");
+  await page.getByRole("button", { name: "כניסה" }).click();
+  await page.waitForURL(`${BASE}/`);
+  await page.evaluate(() => { localStorage.setItem("maatik-mode", "side"); localStorage.setItem("maatik-side-view", "page"); });
+  await page.goto(`${BASE}/m/demo/p/1`, { waitUntil: "networkidle" });
+  await page.locator("textarea").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(800);
+
+  const row = (id) => page.locator(`[data-id="${id}"]`).filter({ visible: true }).first();
+  // Line 3 in the list: the doubt amber, the offer dashed, the split that went in highlighted.
+  const r3 = row(L3);
+  await r3.scrollIntoViewIfNeeded().catch(() => {});
+  const doubt = r3.locator(".doubt-aiq");
+  check(await doubt.count() > 0 && (await doubt.first().innerText()).includes("יאמרו"), `${label}: the AI's doubt not decided yet is amber (יאמרו)`);
+  const offer = r3.locator(".doubt-ai");
+  check(await offer.count() > 0 && (await offer.first().innerText()).includes("שנדרו"), `${label}: the AI's offer not decided yet is marked (שנדרו)`);
+  const took = r3.locator(".ai-applied");
+  const title = await took.first().getAttribute("title").catch(() => null);
+  check(await took.count() > 0 && (await took.first().innerText()).includes("ואחר כך"), `${label}: the correction that went in is highlighted (ואחר כך)`);
+  check(!!title && title.includes("ואחרכך") && title.includes("רווח ברור"), `${label}: its hover says what was there and why (${title})`);
+  // Words nobody touched: no mark around them.
+  const plain = await r3.evaluate((el) => {
+    const marked = [...el.querySelectorAll(".doubt-aiq, .doubt-ai, .ai-applied, .doubt-word, .doubt-high")].map((x) => x.textContent).join(" ");
+    return !marked.includes("נדרי") && !marked.includes("לומר");
+  });
+  check(plain, `${label}: words nobody touched stay plain`);
+  // Line 4: the crossed-out word stays in the text, struck, and highlighted as the AI's change.
+  const r4 = row(L4);
+  const struck = r4.locator(".tmark-erased");
+  check(await struck.count() > 0 && (await struck.first().innerText()).includes("לעוננו"), `${label}: the crossed-out word stays with a strike (לעוננו)`);
+  check(await r4.locator(".ai-applied").count() > 0, `${label}: the strike is shown as the AI's change`);
+  await page.screenshot({ path: `${SHOTS}/list-${label}.png`, fullPage: false });
+
+  // The line in the field: the same marks behind the text, and under it what the AI changed.
+  await r3.click();
+  await page.waitForTimeout(500);
+  const under = page.getByLabel("מה בדיקת ה-AI שינתה בשורה").filter({ visible: true }).first();
+  const underText = await under.innerText({ timeout: 4000 }).catch(() => "");
+  check(underText.includes("ואחר כך") && underText.includes("ואחרכך"), `${label}: under the field, what the AI changed and what was there`);
+  check(await page.locator(".fmark-aiq").count() > 0, `${label}: the doubt is amber in the field too`);
+  check(await page.locator(".fmark-applied").count() > 0, `${label}: the change that went in is highlighted in the field too`);
+  await page.screenshot({ path: `${SHOTS}/field-${label}.png`, fullPage: false });
+
+  check(errors.length === 0, `${label}: no script errors${errors.length ? ": " + errors[0] : ""}`);
+  await b.close();
+}
+
+await run(1440, 900, "1440");
+await run(390, 844, "390");
+if (failed) {
+  console.log(`${failed} check(s) failed`);
+  process.exit(1);
+}
+console.log("all AI-mark checks passed");

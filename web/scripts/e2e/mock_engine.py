@@ -52,6 +52,23 @@ PAGE["lines"].append(dict(line(2), id="l_00000000000b", order=5, region="interli
                           boundary=[[900, 425], [1100, 425], [1100, 458], [900, 458]], baseline=[[1100, 452], [900, 452]],
                           text="בשורה", engine_text="בשורה", status="pending"))
 import os
+# An AI check of page 1 (MOCK_REVIEW=1, web/scripts/e2e/ai-marks.test.mjs): one offer and one doubt
+# not decided yet on line 3, and corrections already taken on lines 3 and 4 (one of them a word the
+# writer crossed out, kept as an erased mark beside the text). Synthetic text only.
+REVIEW = None
+if os.environ.get("MOCK_REVIEW"):
+    _l2, _l3 = PAGE["lines"][2], PAGE["lines"][3]
+    _l2["ai_fixes"] = [{"from": "ואחרכך", "to": "ואחר כך", "kind": "split", "at": _now, "by": "owner"}]
+    _l3["ai_fixes"] = [{"from": "לעוננו", "to": "~~לעוננו~~", "kind": "word", "at": _now, "by": "owner", "why": "קו מחיקה על המילה"}]
+    _l3["marks"] = [{"kind": "erased", "start": 6, "end": 12, "t": "לעוננו", "box": None}]
+    _it = lambda i, lid, frm, to, kind, label, why, status, **kw: {"id": f"r{i}", "line_id": lid, "line_no": 3, "from": frm, "to": to,
+        "kind": kind, "kind_label": label, "why": why, "mechanical": False, "status": status, "approved_line": False, **kw}
+    REVIEW = {"at": _now, "by": "owner", "model": "gemini-4-neon (חשיבה low) + כללים", "bands": 1, "errors": [], "usd": 0.05,
+              "revision": 3, "lines": [], "items": [
+                  _it(1, _l2["id"], "שנדרו", "שנדרי", "letter", "חילוף אות דומה", "האות האחרונה יוד", "suggested"),
+                  _it(2, _l2["id"], "יאמרו", "יאמר", "extra", "אות מיותרת", "ספק באות האחרונה", "suggested",
+                      doubt=True, gate="engine_score", preticked=True),
+                  _it(3, _l2["id"], "ואחרכך", "ואחר כך", "split", "הפרדת מילים מחוברות", "רווח ברור בין המילים", "accepted")]}
 if os.environ.get("MOCK_LONG"):
     def _ln(i):
         y = 40 + i * 28
@@ -195,8 +212,8 @@ class H(BaseHTTPRequestHandler):
             if time.time() - j["t"] < 2: return self.send(200, {"status": "running"})
             return self.send(200, {"status": "done", "result": j["result"]})
         if p == "/v1/manuscripts/demo/pages/1/review":
-            import json as _j
-            return self.send(200, _j.load(open("/tmp/claude-0/-home-user-maatik/6543b106-68e1-534d-98c6-297bf0ac053e/scratchpad/chiki6_review.json"))["review"])
+            if REVIEW: return self.send(200, REVIEW)
+            return self.send(404, {"detail": "no review yet"})
         if p == "/v1/assistant/usage": return self.send(200, {"month_usd": 0.42, "cap_usd": 10.0, "days": 30,
             "period": {"requests": 6, "usd": 0.42, "failed": 1, "seconds_avg": 24.5},
             "by_user": {"owner": {"requests": 6, "usd": 0.42}},

@@ -9,7 +9,7 @@ import { afterTheirLine, hasTwoColumns, gutterX, isTwoColumns, pagesOfScan, addA
 import { alignScanToRow, useScrollSync } from "@/lib/scroll-sync";
 import type { Line, Manuscript, Page, PageSummary, Point, Region, TextMarkKind } from "@/lib/types";
 import { carryMarks, joinMarks, pieceMarks, toggleMark, TEXT_MARK_LABEL } from "@/lib/textmarks";
-import { DoubtContext, dictionaryOnly, firstDoubtSpan, formOf, spanBox, wordMarks, type AiSuggestion, type DoubtMap } from "./doubt";
+import { DoubtContext, dictionaryOnly, firstDoubtSpan, formOf, spanBox, wordMarks, type AiApplied, type AiSuggestion, type DoubtMap } from "./doubt";
 import { ScanView, boxOf, quadFrom, quadOf, type Quad } from "./ScanView";
 import { StripScan, useLoadedImage } from "./StripView";
 import { ToolBelt, ToolStrip, useBars, useToolbox, type Tool, type ToolGroup } from "./Toolbox";
@@ -55,12 +55,19 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
     getReview(slug, pageNo).then((r) => { if (alive) setAiReview(r); }).catch(() => { /* no check yet */ });
     return () => { alive = false; };
   }, [slug, pageNo]);
-  const aiMap = useMemo(() => {
+  // Still offered (a doubt among them is marked amber), and taken (a soft highlight with what was
+  // there and why: the owner, 22.12.2026).
+  const [aiMap, appliedMap] = useMemo(() => {
     const m = new Map<string, AiSuggestion[]>();
-    for (const it of aiReview?.items ?? []) if (it.status === "suggested") m.set(it.line_id, [...(m.get(it.line_id) ?? []), it]);
-    return m;
+    const a = new Map<string, AiApplied[]>();
+    for (const it of aiReview?.items ?? []) {
+      if (it.status === "suggested") m.set(it.line_id, [...(m.get(it.line_id) ?? []), it]);
+      else if (it.status === "accepted" || it.status === "applied")
+        a.set(it.line_id, [...(a.get(it.line_id) ?? []), { from: it.from, to: it.to, why: it.why, kind_label: it.kind_label }]);
+    }
+    return [m, a];
   }, [aiReview]);
-  const doubtMap: DoubtMap = useMemo(() => (page ? { marks: page.doubt, known, ai: aiMap } : undefined), [page?.doubt, known, aiMap]); // eslint-disable-line react-hooks/exhaustive-deps
+  const doubtMap: DoubtMap = useMemo(() => (page ? { marks: page.doubt, known, ai: aiMap, applied: appliedMap } : undefined), [page?.doubt, known, aiMap, appliedMap]); // eslint-disable-line react-hooks/exhaustive-deps
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>("strip");
