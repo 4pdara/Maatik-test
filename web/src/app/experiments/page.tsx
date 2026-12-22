@@ -30,8 +30,8 @@ interface View {
   raw?: Score | null; runs?: Record<string, Run>; pages?: number[]; lines: Line[];
 }
 
-const SET_ORDER = ["base", "general", "silver"] as const;
-const SET_SHORT: Record<string, string> = { base: "מודל הבסיס", general: "Maatik (הכללי)", silver: "עמודי הכסף" };
+const SET_ORDER = ["base", "general", "calib", "silver"] as const;
+const SET_SHORT: Record<string, string> = { base: "מודל הבסיס", general: "Maatik (הכללי)", calib: "מכויל לכתב היד", silver: "עמודי הכסף" };
 const SHOWS = { all: "כל השורות", fixed: "שורות עם תיקון", harmful: "תיקון שקלקל", differ: "לא זהה לאישור" } as const;
 type Show = keyof typeof SHOWS;
 /** Why a correction was held as a doubt and not taken (engine/maatik_engine/fix_gates.py). */
@@ -43,6 +43,7 @@ const GATE: Record<string, string> = {
   kind_off: "סוג תיקון שנכשל בעמודי הלימוד",
   engine_sure: "המנוע בטוח במילה",
   engine_score: "המנוע מוצא שהתיקון לא מתאים לתמונה",
+  ambiguous: "המילה מופיעה בשורה יותר מפעם אחת",
 };
 const VERDICT: Record<Verdict, { label: string; cls: string }> = {
   right: { label: "נכון", cls: "chip chip-ok" },

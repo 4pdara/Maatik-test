@@ -128,19 +128,17 @@ def _gemini_texts(o, out: list) -> list:
     return out
 
 
-def ask_gemini(img_path: Path, band: list[dict], prompt: str | None = None, schema: dict | None = None,
-               raw_out: list | None = None) -> tuple[list[dict], dict, str | None]:
-    """The same request as review.ask_band, sent to Gemini: (corrections, use, error)."""
+def _gemini_send(prompt_text: str, img_path: Path, band: list[dict], schema: dict) -> tuple[list[str], dict, str | None]:
+    """One request to Gemini with the band's scan: (the reply's texts, use, error)."""
     if NO_CREDIT["hit"]:
         return [], {}, "Gemini HTTP 402: skipped, no credit"
-    text = "\n".join(f"{k + 1}: {l.get('text') or ''}" for k, l in enumerate(band))
     body = {"model": GEMINI["model"],
-            "input": [{"type": "text", "text": (prompt or review.PROMPT).format(n=len(band), lines=text)},
+            "input": [{"type": "text", "text": prompt_text},
                       {"type": "image", "data": base64.b64encode(review.band_jpeg(img_path, band)).decode(),
                        "mime_type": "image/jpeg", "resolution": GEMINI["resolution"]}],
             "generation_config": {"thinking_level": GEMINI["thinking_level"],
                                   "max_output_tokens": GEMINI["max_output_tokens"]},
-            "response_format": {"type": "text", "mime_type": "application/json", "schema": schema or review.SCHEMA}}
+            "response_format": {"type": "text", "mime_type": "application/json", "schema": schema}}
     req = urllib.request.Request(GEMINI["url"], data=json.dumps(body).encode(), method="POST", headers={
         "x-goog-api-key": os.environ["GEMINI_API_KEY"], "Content-Type": "application/json",
         "Api-Revision": GEMINI["api_revision"]})
@@ -158,15 +156,7 @@ def ask_gemini(img_path: Path, band: list[dict], prompt: str | None = None, sche
             u = reply.get("usage") if isinstance(reply, dict) else None
             if isinstance(u, dict) and "total_thought_tokens" in u:
                 use["thought_tokens"] = int(u.get("total_thought_tokens") or 0)
-            for t in reversed(_gemini_texts(reply, [])):
-                try:
-                    raw = json.loads(t).get("fixes")
-                except (ValueError, AttributeError):
-                    continue
-                if raw_out is not None:
-                    raw_out.append((band, raw or []))
-                return review.clean_fixes(raw, band), use, None
-            return [], use, "Gemini returned no JSON"
+            return _gemini_texts(reply, []), use, None
         except urllib.error.HTTPError as e:
             err = f"Gemini HTTP {e.code}: {e.read()[:300].decode(errors='replace')}"
             if e.code == 402:
@@ -178,6 +168,40 @@ def ask_gemini(img_path: Path, band: list[dict], prompt: str | None = None, sche
             break  # a timeout is not retried: Google may still bill the request
         time.sleep(5 * (attempt + 1))
     return [], {}, err
+
+
+def ask_gemini(img_path: Path, band: list[dict], prompt: str | None = None, schema: dict | None = None,
+               raw_out: list | None = None) -> tuple[list[dict], dict, str | None]:
+    """The same request as review.ask_band, sent to Gemini: (corrections, use, error)."""
+    text = "\n".join(f"{k + 1}: {l.get('text') or ''}" for k, l in enumerate(band))
+    texts, use, err = _gemini_send((prompt or review.PROMPT).format(n=len(band), lines=text), img_path, band,
+                                   schema or review.SCHEMA)
+    if err:
+        return [], use, err
+    for t in reversed(texts):
+        try:
+            raw = json.loads(t).get("fixes")
+        except (ValueError, AttributeError):
+            continue
+        if raw_out is not None:
+            raw_out.append((band, raw or []))
+        return review.clean_fixes(raw, band), use, None
+    return [], use, "Gemini returned no JSON"
+
+
+def ask_gemini_json(img_path: Path, band: list[dict], prompt_text: str, schema: dict) -> tuple[dict | None, dict, str | None]:
+    """Any JSON request about the band's scan (the blind transcription): (the answer, use, error)."""
+    texts, use, err = _gemini_send(prompt_text, img_path, band, schema)
+    if err:
+        return None, use, err
+    for t in reversed(texts):
+        try:
+            got = json.loads(t)
+        except ValueError:
+            continue
+        if isinstance(got, dict):
+            return got, use, None
+    return None, use, "Gemini returned no JSON"
 
 
 def _ask_claude_factory():

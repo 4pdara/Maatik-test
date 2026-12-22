@@ -20,6 +20,7 @@ PROOFREADERS = ("gemini", "claude", "claude_rules")  # this order first, then an
 SETS = {
     "base": "קריאה של מודל הבסיס, עמודי הבדיקה",
     "general": "קריאה של המודל הכללי, עמודי הבדיקה",
+    "calib": "קריאה של המודל המכויל לכתב היד, עמודי הבדיקה",
     "silver": "עמודי הכסף לאימון, קריאה של מודל הבסיס",
 }
 

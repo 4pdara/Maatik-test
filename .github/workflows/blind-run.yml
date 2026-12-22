@@ -1,0 +1,87 @@
+name: blind-run
+
+# Blind transcription: Gemini alone reads the AI check's strips of about 6 lines, without the
+# engine's text, measured against the approved text and beside the engine's reading
+# (engine/maatik_engine/blind_run.py, the owner 22.12.2026). By hand only. dry=true (the default)
+# asks no AI and prices the plan; dry=false costs Gemini calls, at most max_usd. The log is
+# public: numbers only.
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        type: string
+        required: true
+      pages:
+        description: "Pages, e.g. 17,18,19,20,21"
+        type: string
+        required: true
+      gemini_model:
+        type: choice
+        options: [gemini-4-neon, gemini-helium]
+        default: gemini-4-neon
+      level:
+        type: choice
+        options: [low, medium, high]
+        default: low
+      max_usd:
+        type: string
+        default: "1"
+      max_output:
+        type: string
+        default: "12000"
+      workers:
+        type: string
+        default: "4"
+      dry:
+        type: boolean
+        default: true
+      previous_run_stopped:
+        type: boolean
+        default: false
+      reader:
+        description: "Compare with the model of this calib-experiment folder (empty: the general model)"
+        type: string
+        default: ""
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4
+      - name: Only the test environment
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - name: Run
+        working-directory: engine
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          SLUG: ${{ inputs.slug }}
+          PAGES: ${{ inputs.pages }}
+          GMODEL: ${{ inputs.gemini_model }}
+          LEVEL: ${{ inputs.level }}
+          MAX_USD: ${{ inputs.max_usd }}
+          MAX_OUTPUT: ${{ inputs.max_output }}
+          WORKERS: ${{ inputs.workers }}
+          DRY: ${{ inputs.dry }}
+          STOPPED: ${{ inputs.previous_run_stopped }}
+          READER: ${{ inputs.reader }}
+        run: |
+          set -o pipefail
+          case "$SLUG" in *[!a-z0-9-]*) echo "slug: letters, digits, -"; exit 1;; esac
+          case "$PAGES" in ''|*[!0-9,]*) echo "pages: numbers and commas"; exit 1;; esac
+          case "$MAX_USD" in ''|*[!0-9.]*) echo "max_usd: a number"; exit 1;; esac
+          for v in "$MAX_OUTPUT" "$WORKERS"; do case "$v" in ''|*[!0-9]*) echo "bad number"; exit 1;; esac; done
+          case "$READER" in *[!a-zA-Z0-9-]*) echo "reader: a folder name"; exit 1;; esac
+          DRY_FLAG="--dry"; [ "$DRY" = "true" ] || DRY_FLAG="--no-dry"
+          STOPPED_FLAG=""; [ "$STOPPED" = "true" ] && STOPPED_FLAG="--previous-run-stopped"
+          modal run modal_app.py::run_blind_run --slug "$SLUG" --pages "$PAGES" --gemini-model "$GMODEL" --level "$LEVEL" \
+            --max-usd "$MAX_USD" --max-output "$MAX_OUTPUT" --workers "$WORKERS" $DRY_FLAG $STOPPED_FLAG --reader "$READER" \
+            2>&1 | grep -v "gemini reply shape" | tee result.txt

@@ -1445,9 +1445,13 @@ def run_neon_probe(slug: str, reuse_run: str, levels: str = "medium,high", max_o
 @app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=3 * 3600,
               retries=0, secrets=[modal.Secret.from_name(GEMINI_SECRET_NAME)])
 def learning_run(slug: str, pages: str, runs: str, max_usd: float, max_output: int = 12000, workers: int = 4,
-                 dry: bool = True, previous_run_stopped: bool = False, reader: str = "") -> dict:
+                 dry: bool = True, previous_run_stopped: bool = False, reader: str = "",
+                 score_gate: str = "fixed") -> dict:
     """reader: a calib-experiment folder of this manuscript, to read with its calibrated model
-    instead of the active general model."""
+    instead of the active general model. runs: model:level[:rules], rules v1 (default) or v2.
+    score_gate: the image-fit threshold, "fixed" (5.63) or "learned" from the pages done. A run
+    that asks the AI is also written for the "ניסוי הגהה" page (experiments/proofread-compare),
+    under the reading "calib" with a reader, else "general"."""
     import os
 
     from maatik_engine import learning_run as lr
@@ -1487,7 +1491,9 @@ def learning_run(slug: str, pages: str, runs: str, max_usd: float, max_output: i
     _start_run(slug, record)
     try:
         report = lr.run(_ms_dir(slug), Path(hit[0]), page_list, out, plan, max_usd=max_usd,
-                        max_output=max_output, workers=workers, dry=dry)
+                        max_output=max_output, workers=workers, dry=dry, score_gate=score_gate,
+                        view_root=DATA / "experiments" / "proofread-compare",
+                        view_set="calib" if reader else "general")
         record.update(status="ok", report=report)
     except Exception as e:  # noqa: BLE001
         record.update(status="failed", error=str(e)[:2000])
@@ -1502,10 +1508,82 @@ def learning_run(slug: str, pages: str, runs: str, max_usd: float, max_output: i
 
 @app.local_entrypoint()
 def run_learning_run(slug: str, pages: str, runs: str, max_usd: float, max_output: int = 12000, workers: int = 4,
-                     dry: bool = True, previous_run_stopped: bool = False, reader: str = ""):
+                     dry: bool = True, previous_run_stopped: bool = False, reader: str = "", score_gate: str = "fixed"):
     print(json.dumps(learning_run.remote(slug, pages, runs, max_usd, max_output, workers, dry, previous_run_stopped,
-                                         reader),
+                                         reader, score_gate),
                      ensure_ascii=False, indent=1))
+
+
+# Test site only: blind transcription by Gemini alone, the same strips without the engine's text,
+# against the approved text and beside the engine's reading (maatik_engine/blind_run.py; the
+# owner, 22.12.2026). Gemini only. dry=True asks no AI: it prices the plan first.
+@app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=2 * 3600,
+              retries=0, secrets=[modal.Secret.from_name(GEMINI_SECRET_NAME)])
+def blind_run(slug: str, pages: str, max_usd: float, gemini_model: str = "gemini-4-neon", level: str = "low",
+              max_output: int = 12000, workers: int = 4, dry: bool = True, previous_run_stopped: bool = False,
+              reader: str = "") -> dict:
+    """reader: a calib-experiment folder of this manuscript: its calibrated model reads the lines
+    the blind reading is compared with (else the active general model)."""
+    import os
+
+    from maatik_engine import blind_run as br
+    from maatik_engine import proofread_compare as pc
+    from maatik_engine import shared
+
+    page_list = [int(x) for x in pages.split(",") if x.strip()]
+    if not SLUG_RE.match(slug) or not page_list or not 0 < max_usd <= 10 or not 1 <= workers <= 8 \
+            or not 2000 <= max_output <= 64000 or gemini_model not in pc.GEMINI_PRICES or level not in ("low", "medium", "high"):
+        raise ValueError("bad slug, pages, cap, workers, output cap, model or level")
+    if not dry and not os.environ.get("GEMINI_API_KEY"):
+        raise ValueError("GEMINI_API_KEY is missing in the test site's secrets")
+    volume.reload()
+    if reader:
+        from maatik_engine.train import best_weights
+
+        if not reader.startswith(f"{slug}-") or "/" in reader or not (CALIB_ROOT / reader / "report.json").exists():
+            raise ValueError("reader: a finished calib-experiment folder of this manuscript")
+        w = best_weights(CALIB_ROOT / reader / "model")
+        if not w:
+            raise ValueError("the calib-experiment has no model")
+        hit = (str(w),)
+    else:
+        hit = shared.active_weights(SHARED, "general")
+    if not hit:
+        raise ValueError("no active general model in the test site")
+    root = DATA / "experiments" / "blind-run"
+    root.mkdir(parents=True, exist_ok=True)
+    if not dry and not previous_run_stopped:
+        for d in root.glob(f"{slug}-*"):
+            if not (d / "report.json").exists() and time.time() - d.stat().st_mtime < 3 * 3600:
+                raise RuntimeError(f"an unfinished run of {slug} started less than 3 hours ago; not starting again")
+    t0 = time.monotonic()
+    out = root / f"{slug}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    record = {"kind": "blind-run", "slug": slug, "pages": page_list, "model": gemini_model, "level": level,
+              "max_usd": max_usd, "dry": dry, "reader": reader or "general", "out": str(out),
+              "started_at": datetime.now(timezone.utc).isoformat()}
+    _start_run(slug, record)
+    try:
+        report = br.run(_ms_dir(slug), Path(hit[0]), page_list, out, gemini_model=gemini_model, level=level,
+                        max_usd=max_usd, max_output=max_output, workers=workers, dry=dry,
+                        view_root=DATA / "experiments" / "proofread-compare", view_set="calib" if reader else "general")
+        record.update(status="ok", report=report)
+    except Exception as e:  # noqa: BLE001
+        record.update(status="failed", error=f"{type(e).__name__}: {e}"[:2000])
+        raise
+    finally:
+        seconds = round(time.monotonic() - t0, 2)
+        record.update(seconds=seconds, estimated_usd=_estimate_usd(seconds, 4.0, 8192))
+        _log_run(slug, record)
+        volume.commit()
+    return record
+
+
+@app.local_entrypoint()
+def run_blind_run(slug: str, pages: str, max_usd: float, gemini_model: str = "gemini-4-neon", level: str = "low",
+                  max_output: int = 12000, workers: int = 4, dry: bool = True, previous_run_stopped: bool = False,
+                  reader: str = ""):
+    print(json.dumps(blind_run.remote(slug, pages, max_usd, gemini_model, level, max_output, workers, dry,
+                                      previous_run_stopped, reader), ensure_ascii=False, indent=1))
 
 
 # Test site only: would the dictionary gate do better with the big lexicon? No AI: it reads the

@@ -30,8 +30,10 @@ def _fake_read(model, altos, work, threads):
 
 
 def test_parse_runs():
-    assert lr.parse_runs("gemini-helium:low, gemini-4-neon:low") == [("gemini-helium", "low"), ("gemini-4-neon", "low")]
-    for bad in ("", "gemini-helium", "gpt:low", "gemini-helium:max", "gemini-helium:low,gemini-helium:low"):
+    assert lr.parse_runs("gemini-helium:low, gemini-4-neon:low") == [("gemini-helium", "low", "v1"), ("gemini-4-neon", "low", "v1")]
+    assert lr.parse_runs("gemini-4-neon:low:v1,gemini-4-neon:low:v2") == [("gemini-4-neon", "low", "v1"), ("gemini-4-neon", "low", "v2")]
+    for bad in ("", "gemini-helium", "gpt:low", "gemini-helium:max", "gemini-helium:low,gemini-helium:low",
+                "gemini-4-neon:low:v3", "gemini-4-neon:low:v2:x", "gemini-4-neon:low,gemini-4-neon:low:v1"):
         try:
             lr.parse_runs(bad)
         except ValueError:
@@ -97,3 +99,36 @@ def test_stops_before_a_page_that_would_pass_the_cap(tmp_path, monkeypatch):
                  max_usd=0.15, workers=1, ask=lambda img, band, prompt: ([], {}, "timeout"), scorer=None)
     res = rep["results"]["helium_low"]
     assert res["pages_done"] == [1] and res["stopped_at_cap"]  # a failed request stays counted
+
+
+def test_v1_against_v2_with_the_learned_threshold_and_the_view(tmp_path, monkeypatch):
+    """The A/B of 22.12.2026: the same pages under rules v1 and v2, the image-fit threshold learned
+    from the pages done (off until they show one), and both written for the "ניסוי הגהה" page."""
+    monkeypatch.setattr(lr, "read_lines", _fake_read)
+    prompts = []
+
+    def fake_ask(img, band, prompt):
+        prompts.append(prompt)
+        out = review.clean_fixes([{"line": i + 1, "from": "שלומ", "to": "שלום", "kind": "final", "why": ""}
+                                  for i, l in enumerate(band) if "שלומ" in l["text"]], band)
+        for f in out:
+            f["doubt"] = False
+        return out, {"input_tokens": 10, "output_tokens": 10, "usd": 0.01}, None
+
+    view = tmp_path / "view"
+    rep = lr.run(_ms(tmp_path), tmp_path / "m", [1, 2, 3], tmp_path / "out",
+                 lr.parse_runs("gemini-4-neon:low:v1,gemini-4-neon:low:v2"), max_usd=5.0, workers=1, ask=fake_ask,
+                 scorer=lambda lid, text: 1.0, score_gate="learned", view_root=view, view_set="calib")
+    v1, v2 = rep["results"]["neon_low"], rep["results"]["neon_low_v2"]
+    assert v1["rules"] == "v1" and v2["rules"] == "v2"
+    assert "Rules for these manuscripts" in prompts[0] and "DECISION ORDER" in prompts[3]
+    # every correction right: no threshold is learned, so the image-fit gate stays off
+    assert all(p["learned"]["score_over"] is None for p in v1["per_page"])
+    assert v1["no_gates"]["verdicts"]["right"] == 3 and "quotes_same" in v1["no_gates"]
+    d = view / "out"
+    rep_v = json.loads((d / "report.json").read_text(encoding="utf-8"))
+    assert set(rep_v["readings"]["calib"]["proofreaders"]) == {"neon_low", "neon_low_v2"}
+    fixes = json.loads((d / "fixes-calib-neon_low_v2.json").read_text(encoding="utf-8"))
+    assert fixes and "/" not in fixes[0]["line_id"]
+    assert sorted(f.name for f in (d / "work" / "in").glob("*.xml")) == ["0001.xml", "0002.xml", "0003.xml"]
+    assert lr.run_name("gemini-4-neon", "low", "v2") == "neon_low_v2"
