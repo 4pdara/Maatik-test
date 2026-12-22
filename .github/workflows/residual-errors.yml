@@ -1,0 +1,43 @@
+name: residual-errors
+
+# Where the words still wrong after the AI check come from: flagged as a doubt, a right fix held
+# back by a gate, or hidden (.github/scripts/residual_errors.py). Free: reads a saved learning-run,
+# asks no AI, no Modal compute. The log is public: numbers only.
+on:
+  workflow_dispatch:
+    inputs:
+      folder:
+        description: "learning-run folder, e.g. ms-x-20261222T162621Z"
+        type: string
+        required: true
+      name:
+        description: "run name in it, e.g. neon_low"
+        type: string
+        default: neon_low
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MODAL_ENVIRONMENT: maatik-test
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      FOLDER: ${{ inputs.folder }}
+      NAME: ${{ inputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4
+      - run: |
+          case "$FOLDER" in ''|*[!a-zA-Z0-9-]*) echo "folder: a name"; exit 1;; esac
+          case "$NAME" in ''|*[!a-z0-9_]*) echo "name: letters, digits, _"; exit 1;; esac
+          mkdir -p /tmp/run/work
+          modal volume get maatik-test-data "experiments/learning-run/$FOLDER/fixes-$NAME.json" /tmp/run/ > /dev/null
+          modal volume get maatik-test-data "experiments/learning-run/$FOLDER/doubts-$NAME.json" /tmp/run/ > /dev/null
+          modal volume get maatik-test-data "experiments/learning-run/$FOLDER/work/in" /tmp/run/work/ > /dev/null
+          modal volume get maatik-test-data "experiments/learning-run/$FOLDER/work/read" /tmp/run/work/ > /dev/null
+          ls /tmp/run /tmp/run/work | head -20
+          python -I .github/scripts/residual_errors.py /tmp/run "$NAME"
