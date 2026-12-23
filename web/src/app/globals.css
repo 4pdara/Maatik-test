@@ -266,6 +266,24 @@ body {
   .phone-bar .btn-primary { font-size: 17px; }
   .phone-bar.phone-bar-3 { grid-template-columns: 56px minmax(0, 1fr) 56px; }
   }
+  /* page facing page on a phone: one screen, the scan above and the transcription below (side by
+     side when the phone lies on its side). the first 76px: the bottom bar and its spacer; the second: the row of tools
+     above it. While typing the screen is low (the keyboard): only the writing and the text are left. */
+  .split-screen { height: calc(100dvh - 76px - env(safe-area-inset-bottom, 0px)); overflow: hidden; }
+  .split-main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px 8px 76px; }
+  .split-scan { flex: 0 0 46%; }
+  .split-text { flex: 1; }
+  .split-scan.split-alone { flex: 1 1 auto; }
+  .split-notes { display: grid; gap: 8px; flex: none; max-height: 45%; overflow: auto; }
+  .split-notes:empty { display: none; }
+  @media (max-height: 640px) {
+    .split-scan > .split-look, .split-text > .split-notes { display: none; }
+  }
+  @media (orientation: landscape) and (max-height: 500px) {
+    .split-main { flex-direction: row; }
+    .split-scan { flex-basis: 52%; }
+  }
+  .sheet-list > [role="group"] > .btn { flex: 1; width: auto; justify-content: center; }
   /* the tool belt (ToolBelt in Toolbox.tsx): every tool in one row above the proofreading bar */
   .tbelt { display: none; }
   @variant bars { .tbelt {

@@ -26,7 +26,7 @@ const saved = (page) => page.waitForFunction(() => document.body.innerText.inclu
 
 async function run(width, height, label) {
   const b = await chromium.launch();
-  const ctx = await b.newContext({ viewport: { width, height } });
+  const ctx = await b.newContext({ viewport: { width, height }, hasTouch: width < 640 });
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -138,6 +138,75 @@ async function run(width, height, label) {
   const chosen = await page.locator(`[data-id="${WORD}"] select`).first().inputValue({ timeout: 1000 }).catch(() => "");
   check(at === to && (new RegExp(`לשורה\\s*${to}`).test(nowText) || chosen === String(to)),
         `${label}: attached to line ${to}, the word comes right after it and keeps it after a reload (row ${at + 1})`);
+
+  // 6. A phone (the owner, 19.12.2026): one way to see the page, as on a computer. Even with the
+  //    old line view remembered, the editor opens "the page and the scan"; the actions sheet has no
+  //    "line | the page and the scan" switch; "page facing page | line facing line" is there; in
+  //    line facing line the line being edited zooms with two fingers and back with its button.
+  if (label === "390") {
+    await page.evaluate(() => { localStorage.setItem("maatik-mode", "strip"); localStorage.setItem("maatik-side-view", "lines"); });
+    await page.reload({ waitUntil: "networkidle" });
+    await field(page).waitFor({ timeout: 15000 });
+    const sheet = page.getByRole("dialog");
+    const menu = async () => { await page.getByRole("button", { name: "פעולות" }).click(); await page.waitForTimeout(400); };
+    const pressed = (name) => sheet.getByRole("button", { name, exact: true }).getAttribute("aria-pressed", { timeout: 5000 }).catch(() => null);
+    // The switch is in the ⋮ of the top bar, always in sight, and nowhere else (the owner, 23.12.2026).
+    check(await page.getByRole("button", { name: "עמוד מול עמוד", exact: true }).filter({ visible: true }).count() === 0, `${label}: the view switch is not above the lines`);
+    await menu();
+    check(await pressed("שורה מול שורה") === "true" && await pressed("עמוד מול עמוד") === "false", `${label}: the ⋮ has "page facing page | line facing line", and the remembered line view is on`);
+    check(await sheet.getByRole("button", { name: "הדף והסריקה", exact: true }).count() === 0 && await sheet.getByRole("button", { name: "שורה", exact: true }).count() === 0,
+          `${label}: the actions sheet has no "line | the page and the scan" switch`);
+    // Page facing page: the scan above and the transcription below, on one screen that does not scroll.
+    await sheet.getByRole("button", { name: "עמוד מול עמוד", exact: true }).click();
+    await page.waitForTimeout(700);
+    check(await sheet.count() === 0, `${label}: choosing a view closes the sheet`);
+    const halves = () => page.evaluate(() => {
+      const scan = document.querySelector('section[aria-label="הסריקה"] [dir="ltr"]'), list = document.querySelector('section[aria-label="התעתוק"] [data-id]').parentElement;
+      const a = scan.getBoundingClientRect(), b = list.getBoundingClientRect(), tools = document.querySelector(".tbelt").getBoundingClientRect();
+      return { scan: a.height, list: b.height, apart: a.bottom <= b.top, clear: b.bottom <= tools.top + 1, still: document.documentElement.scrollHeight <= innerHeight + 1, pic: scan.querySelector("img").naturalWidth > 0, at: [scan.scrollTop, list.scrollTop] };
+    });
+    const h = await halves();
+    check(h.scan > 180 && h.list > 180 && h.pic, `${label}: page facing page shows the scan (${Math.round(h.scan)}px) and the transcription (${Math.round(h.list)}px) together`);
+    check(h.apart && h.clear && h.still, `${label}: neither covers the other, the tools cover neither, and the screen itself does not scroll`);
+    for (let i = 0; i < 8; i++) await page.getByRole("button", { name: "הגדל", exact: true }).filter({ visible: true }).click();
+    await page.waitForTimeout(900);
+    const list = page.locator('section[aria-label="התעתוק"] [data-id]').first().locator("..");
+    const move = async (to) => { await list.dispatchEvent("pointerdown"); await list.evaluate((e, y) => e.scrollTo(0, y), to); await page.waitForTimeout(500); return (await halves()).at[0]; };
+    const last = await move(99999), first = await move(0);
+    check(last > first + 20, `${label}: scrolling the transcription takes the scan with it (${Math.round(last)} at the end, ${Math.round(first)} at the start)`);
+    await page.getByRole("button", { name: "צייר שורה", exact: true }).filter({ visible: true }).click();
+    await page.waitForTimeout(500);
+    check(await page.evaluate(() => document.querySelector('section[aria-label="הסריקה"] [dir="ltr"]').clientHeight) > h.scan * 1.4, `${label}: while drawing a line the scan has the whole screen`);
+    await page.getByRole("button", { name: "ביטול", exact: true }).filter({ visible: true }).first().click();
+    await menu();
+    await sheet.getByRole("button", { name: "שורה מול שורה", exact: true }).click();
+    await page.waitForTimeout(500);
+    await menu();
+    await sheet.getByRole("button", { name: "סגור" }).click();
+    await page.waitForTimeout(300);
+    const zoomBox = page.locator("[data-zoom]").first();
+    check(await zoomBox.count() === 1 && await zoomBox.getAttribute("data-zoom") === "1", `${label}: the line being edited is in a box that zooms`);
+    const canvasW = () => zoomBox.locator("canvas").evaluate((c) => c.getBoundingClientRect().width).catch(() => 0);
+    const w1 = await canvasW();
+    // Two fingers moving apart (touch events, as a phone sends them).
+    await zoomBox.evaluate(async (el) => {
+      const r = el.getBoundingClientRect(), cy = r.top + r.height / 2, cx = r.left + r.width / 2;
+      const t = (id, x) => new Touch({ identifier: id, target: el, clientX: x, clientY: cy });
+      const send = (type, a, b) => el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: b === null ? [] : [t(1, a), t(2, b)], changedTouches: [t(1, a), t(2, b ?? a)] }));
+      send("touchstart", cx - 20, cx + 20);
+      for (let d = 25; d <= 60; d += 5) { send("touchmove", cx - d, cx + d); await new Promise((ok) => setTimeout(ok, 30)); }
+      send("touchend", cx, null);
+    });
+    await page.waitForTimeout(500);
+    const z = Number(await zoomBox.getAttribute("data-zoom"));
+    const w2 = await canvasW();
+    check(z > 2 && w2 > w1 * 1.8, `${label}: two fingers apart zoom the line (zoom ${z}, width ${Math.round(w1)} -> ${Math.round(w2)})`);
+    const reset = page.getByRole("button", { name: /^\d+%$/ }).filter({ visible: true }).first();
+    await reset.click().catch(() => {});
+    await page.waitForTimeout(400);
+    check(await zoomBox.getAttribute("data-zoom") === "1", `${label}: the zoom button takes the line back to its size`);
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${label}: no sideways scrolling of the page`);
+  }
 
   check(errors.length === 0, `${label}: no script errors${errors.length ? ": " + errors[0] : ""}`);
   await b.close();

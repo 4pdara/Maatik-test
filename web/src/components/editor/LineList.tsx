@@ -7,15 +7,17 @@ import { diffSegments } from "@/lib/diff";
 import type { Line } from "@/lib/types";
 import { REGION_LABEL } from "@/lib/types";
 import { appliedMarks, DoubtContext, MarkedText, MarkKey, wordMarks } from "../doubt";
-import { LineCrop, type Scan } from "../StripView";
+import { LineCrop, ZoomLineCrop, useNarrow, type Scan } from "../StripView";
 import { modelName } from "@/lib/modelName";
 
-export function LineList({ lines, kinds, activeId, onPick, editor, side, showModel, listRef, picked = null, onTogglePick, facing, marks = true }: {
+export function LineList({ lines, kinds, activeId, onPick, editor, side, showModel, listRef, picked = null, onTogglePick, facing, marks = true, inner = false }: {
   lines: Line[]; kinds: Map<string, "full" | "R" | "L">; activeId: string | null; showModel: boolean;
   /** Line facing line (a computer, the page and the scan): each row is the line cut from the scan,
    *  on the right where the scan always was, with its text beside it (the owner, 13.12.2026).
    *  undefined: the plain list beside the whole scan. null: the scan is still loading. */
   facing?: Scan | null; marks?: boolean;
+  /** The list scrolls in its own box on a phone too (page facing page), and not with the page. */
+  inner?: boolean;
   listRef: React.MutableRefObject<HTMLDivElement | null>;
   onPick: (id: string) => void; editor: React.ReactNode;
   /** Line facing line on a computer: the active line's reading suggestions, in the column beside
@@ -26,6 +28,9 @@ export function LineList({ lines, kinds, activeId, onPick, editor, side, showMod
   picked?: Set<string> | null; onTogglePick?: (id: string, range: boolean) => void;
 }) {
   const list = listRef;
+  // A phone: the line being edited is folded into rows when it would come out too low, and can be
+  // zoomed by two fingers (the owner, 19.12.2026: like the bigger scan on a computer).
+  const narrow = useNarrow();
   useEffect(() => {
     const row = list.current?.querySelector<HTMLElement>(`[data-id="${activeId}"]`);
     if (!row || !list.current) return;
@@ -48,7 +53,7 @@ export function LineList({ lines, kinds, activeId, onPick, editor, side, showMod
     for (const a of appliedMarks(l, doubt)) applied.add(a.source);
   }
   return (
-    <div ref={list} className="min-h-0 flex-1 overflow-auto border-t border-line max-lg:overflow-visible">
+    <div ref={list} className={`min-h-0 flex-1 overflow-auto border-t border-line ${inner ? "overscroll-contain" : "max-lg:overflow-visible"}`}>
       <MarkKey className="border-b border-line px-2 py-1.5" levels={levels} applied={applied} />
       {lines.map((l, i) => {
         const k = kinds.get(l.id) ?? "full";
@@ -72,7 +77,7 @@ export function LineList({ lines, kinds, activeId, onPick, editor, side, showMod
               ) : on ? (
                 <div className="face-row on">
                   <span className="num pt-1 text-end text-[15px] font-bold text-accent">{i + 1}</span>
-                  <span className="face-scan">{facing ? <LineCrop img={facing} line={l} maxHeight={160} marks={marks} label={`שורה ${i + 1} בסריקה`} /> : <span className="block h-16" />}</span>
+                  <span className="face-scan">{facing ? <ZoomLineCrop img={facing} line={l} maxHeight={180} minHeight={narrow ? 56 : 0} marks={marks} label={`שורה ${i + 1} בסריקה`} /> : <span className="block h-16" />}</span>
                   <div className="grid gap-3 pb-1">{editor}</div>
                   <span />
                 </div>
