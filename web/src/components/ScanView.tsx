@@ -116,7 +116,42 @@ export function ScanView({
       applyZoomRef.current(next, true);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
+    // Two fingers on a phone: the same zoom, around the point between them (the owner, 19.12.2026:
+    // what the mouse wheel does on a computer). One finger still scrolls the scan as before.
+    let pinch: { d: number; z: number } | null = null;
+    const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1;
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      e.preventDefault();
+      pinch = { d: dist(e.touches), z: zoomRef.current };
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 2 || !pinch) return;
+      e.preventDefault();
+      const next = Math.round(Math.max(minZoom, Math.min(maxZoom, (pinch.z * dist(e.touches)) / pinch.d)) * 100) / 100;
+      const cur = zoomRef.current;
+      if (Math.abs(next - cur) < 0.02) return;
+      const rect = el.getBoundingClientRect();
+      const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
+      const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top;
+      const imgEl = el.querySelector("img");
+      const iw = imgEl?.clientWidth || el.scrollWidth || 1;
+      const ih = imgEl?.clientHeight || el.scrollHeight || 1;
+      wheelAnchor.current = { rx: (el.scrollLeft + cx) / iw, ry: (el.scrollTop + cy) / ih, cx, cy };
+      applyZoomRef.current(next, true);
+    };
+    const onTouchEnd = (e: TouchEvent) => { if (e.touches.length < 2) pinch = null; };
+    el.addEventListener("touchstart", onTouchStart, { passive: false });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd);
+    el.addEventListener("touchcancel", onTouchEnd);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
+    };
   }, [minZoom, maxZoom]);
 
   useLayoutEffect(() => {

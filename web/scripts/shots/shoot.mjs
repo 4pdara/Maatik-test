@@ -86,6 +86,44 @@ for (const width of [1440, 390]) {
   }
   await ctx.close();
 }
+// A phone (the owner, 19.12.2026): one switch (page facing page | line facing line) as on a
+// computer, the old line view remembered opens as line facing line, the actions sheet without the
+// old switch, the line being edited folded and zoomed by two fingers, and page facing page.
+{
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "he-IL", hasTouch: true });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => log.push(`phone pageerror: ${e.message}`));
+  await page.addInitScript(() => { if (!sessionStorage.getItem("shot-set")) { sessionStorage.setItem("shot-set", "1"); localStorage.setItem("maatik-mode", "strip"); localStorage.setItem("maatik-side-view", "lines"); } });
+  await page.goto("http://127.0.0.1:3000/m/demo/p/1", { waitUntil: "load", timeout: 60000 });
+  await page.waitForTimeout(5000);
+  const row = page.locator(".face-row").nth(1);
+  if (await row.count()) { await row.click(); await page.waitForTimeout(1200); }
+  const zb = page.locator("[data-zoom]").first();
+  log.push(`phone lines: zoom box ${await zb.count()}, canvas ${JSON.stringify(await zb.locator("canvas").boundingBox().catch(() => null))}`);
+  await page.screenshot({ path: `${out}/phone-lines-390.png`, fullPage: false });
+  await zb.evaluate(async (el) => {
+    const r = el.getBoundingClientRect(), cy = r.top + r.height / 2, cx = r.left + r.width / 2;
+    const t = (id, x) => new Touch({ identifier: id, target: el, clientX: x, clientY: cy });
+    const send = (type, a, b) => el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: b === null ? [] : [t(1, a), t(2, b)], changedTouches: [t(1, a), t(2, b ?? a)] }));
+    send("touchstart", cx - 20, cx + 20);
+    for (let d = 25; d <= 50; d += 5) { send("touchmove", cx - d, cx + d); await new Promise((ok) => setTimeout(ok, 30)); }
+    send("touchend", cx, null);
+  }).catch((e) => log.push(`phone pinch: ${e.message}`));
+  await page.waitForTimeout(800);
+  log.push(`phone lines zoomed: ${await zb.getAttribute("data-zoom")}`);
+  await page.screenshot({ path: `${out}/phone-lines-zoom-390.png`, fullPage: false });
+  await page.getByRole("button", { name: "פעולות" }).click().catch(() => {});
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: `${out}/phone-sheet-390.png`, fullPage: false });
+  log.push(`phone sheet: old switch ${await page.getByRole("dialog").getByRole("button", { name: "הדף והסריקה", exact: true }).count()}`);
+  await page.getByRole("dialog").getByRole("button", { name: "סגור" }).click().catch(() => {});
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "עמוד מול עמוד", exact: true }).filter({ visible: true }).first().click().catch((e) => log.push(`phone page: ${e.message}`));
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: `${out}/phone-page-390.png`, fullPage: false });
+  log.push(`phone page: sideways ${await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)}`);
+  await ctx.close();
+}
 await browser.close();
 writeFileSync(`${out}/log.txt`, log.join("\n") + "\n");
 console.log(log.join("\n"));

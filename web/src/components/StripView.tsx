@@ -91,8 +91,11 @@ function baselineAt(line: Line, x: number): number | null {
  *  line right under the word's own writing, along the line's baseline, in whichever row the
  *  word is, so it points at that word and not at the line below it (the owner, 10.12.2026).
  *  Nothing is drawn over the letters (the owner, 10.12.2026: frames on the words hid them). */
-export function LineCrop({ img, line, maxHeight, minHeight = 0, marks = true, label, highlight = null }: {
+export function LineCrop({ img, line, maxHeight, minHeight = 0, marks = true, label, highlight = null, zoom = 1 }: {
   img: Scan; line: Line; maxHeight: number; marks?: boolean; label: string;
+  /** Larger than the fitted size (pinch zoom on a phone): the line comes out wider than its
+   *  place, and the box around it scrolls. The rows stay as they were at the fitted size. */
+  zoom?: number;
   /** Never lower than this: a longer line is folded into rows instead. */
   minHeight?: number;
   /** One place on the scan to point at (a word of the AI review's table): underlined like a mark. */
@@ -104,7 +107,8 @@ export function LineCrop({ img, line, maxHeight, minHeight = 0, marks = true, la
   const [cssW, setCssW] = useState(0);
   // Redraw when the space for the line changes (window resized, side panel opened).
   useEffect(() => {
-    const parent = ref.current?.parentElement;
+    // The place the line fits in: its parent, or a box that zooms around it (ZoomLineCrop).
+    const parent = ref.current?.closest<HTMLElement>("[data-crop-fit]") ?? ref.current?.parentElement;
     if (!parent) return;
     const fit = () => setAvail(parent.clientWidth);
     fit();
@@ -125,7 +129,7 @@ export function LineCrop({ img, line, maxHeight, minHeight = 0, marks = true, la
     const rows = minHeight && fit * sh < minHeight ? Math.min(3, Math.ceil((sw * minHeight) / sh / avail)) : 1;
     const overlap = rows > 1 ? Math.round(0.03 * sw) : 0; // a little of each cut shows twice
     const segW = Math.ceil(sw / rows) + overlap;
-    const scale = Math.min(avail / segW, maxHeight / sh, 2.5);
+    const scale = Math.min(avail / segW, maxHeight / sh, 2.5) * zoom;
     const gap = rows > 1 ? 6 : 0;
     const rowH = sh * scale;
     const dpr = Math.min(devicePixelRatio || 1, 2);
@@ -174,8 +178,90 @@ export function LineCrop({ img, line, maxHeight, minHeight = 0, marks = true, la
         }
       }
     }
-  }, [img, line, maxHeight, minHeight, marks, doubt, avail, highlight]);
-  return <canvas ref={ref} style={{ width: cssW || undefined, maxWidth: "100%", height: "auto", display: "block", flex: "none" }} role="img" aria-label={label} />;
+  }, [img, line, maxHeight, minHeight, marks, doubt, avail, highlight, zoom]);
+  return <canvas ref={ref} style={{ width: cssW || undefined, maxWidth: zoom > 1 ? "none" : "100%", height: "auto", display: "block", flex: "none" }} role="img" aria-label={label} />;
+}
+
+/** The line being edited, cut from the scan, with zoom by two fingers (pinch) and moving around
+ *  it by one finger while zoomed: on a phone the line comes out small, like the whole scan with
+ *  the mouse wheel on a computer (the owner, 16.12.2026 on a computer; 19.12.2026 the phone).
+ *  A long line is folded into rows first (`minHeight`), as in the line view (11.12.2026). The
+ *  zoom goes back to the fitted size for another line, or by the button that shows it. */
+export function ZoomLineCrop(props: Omit<Parameters<typeof LineCrop>[0], "zoom">) {
+  const box = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(1);
+  zoomRef.current = zoom;
+  // Where the fingers were, as a share of the line, so that place stays under them.
+  const anchor = useRef<{ rx: number; ry: number; cx: number; cy: number } | null>(null);
+  useEffect(() => { setZoom(1); }, [props.line.id]);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    let start: { d: number; z: number } | null = null;
+    const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1;
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      e.preventDefault(); // the page itself does not zoom
+      start = { d: dist(e.touches), z: zoomRef.current };
+    };
+    const onMove = (e: TouchEvent) => {
+      if (e.touches.length !== 2 || !start) return;
+      e.preventDefault();
+      const next = Math.round(Math.max(1, Math.min(4, (start.z * dist(e.touches)) / start.d)) * 100) / 100;
+      if (Math.abs(next - zoomRef.current) < 0.02) return;
+      const r = el.getBoundingClientRect();
+      const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left;
+      const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
+      anchor.current = { rx: (el.scrollLeft + cx) / Math.max(1, el.scrollWidth), ry: (el.scrollTop + cy) / Math.max(1, el.scrollHeight), cx, cy };
+      setZoom(next);
+    };
+    const onEnd = (e: TouchEvent) => { if (e.touches.length < 2) start = null; };
+    el.addEventListener("touchstart", onStart, { passive: false });
+    el.addEventListener("touchmove", onMove, { passive: false });
+    el.addEventListener("touchend", onEnd);
+    el.addEventListener("touchcancel", onEnd);
+    return () => {
+      el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
+      el.removeEventListener("touchend", onEnd);
+      el.removeEventListener("touchcancel", onEnd);
+    };
+  }, []);
+  // The line is drawn again at the new size a moment later: keep the place under the fingers then.
+  useEffect(() => {
+    const el = box.current, inn = inner.current;
+    if (!el || !inn) return;
+    const ro = new ResizeObserver(() => {
+      const a = anchor.current;
+      if (!a) return;
+      anchor.current = null;
+      el.scrollLeft = a.rx * el.scrollWidth - a.cx;
+      el.scrollTop = a.ry * el.scrollHeight - a.cy;
+    });
+    ro.observe(inn);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div className="relative w-full min-w-0">
+      {/* Laid out left to right so the scrolling maths is simple (as the whole scan); the line
+          keeps to the right, where Hebrew starts, until it is wider than its place. */}
+      <div ref={box} dir="ltr" className="max-h-[50dvh] w-full overflow-auto" data-crop-fit data-zoom={zoom}>
+        <div ref={inner} className="flex w-max min-w-full">
+          <div style={{ marginInlineStart: "auto" }}>
+            <LineCrop {...props} zoom={zoom} />
+          </div>
+        </div>
+      </div>
+      {zoom > 1 && (
+        <button type="button" onClick={() => setZoom(1)} title="חזרה לגודל הרגיל"
+                className="num absolute end-1 top-1 border border-line bg-surface px-1.5 py-0.5 text-[13px] text-ink">
+          {Math.round(zoom * 100)}%
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** One word (or a few) cut from the scan, with a little of the writing on both sides, as tall
