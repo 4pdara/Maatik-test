@@ -269,7 +269,7 @@ def test_models_screen_counts_as_training_does_and_reads_a_page_once(client, mon
     os.utime(pf, (1_700_000_000, 1_700_000_000))
 
     def exact():
-        return shared.lines_by_manuscript(shared.collect(m.DATA / "manuscripts", [slug], skip_test_pages=True)).get(slug, 0)
+        return sum(len(tp["lines"]) for *_, tp, _ in shared.collect(m.DATA / "manuscripts", [slug], skip_test_pages=True))
 
     read = []
     real = train_lines.training_page
