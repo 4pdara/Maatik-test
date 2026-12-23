@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { bringSoon, broughtBefore, useAhead } from "./AheadLink";
+import { bringSoon, broughtBefore, useAhead, useNudge } from "./AheadLink";
 
 /** Said when a screen has its present copy: a refresh made the router forget what was brought ahead. */
 export const FRESHENED = "maatik-freshened";
@@ -29,19 +29,18 @@ export function FreshOnReturn({ id, next = [], at, keptNote, goodFor }: {
   const ahead = useAhead();
   const path = usePathname();
   const [refreshing, start] = useTransition();
+  useNudge(refreshing);
   const [kept, setKept] = useState(false);
   useEffect(() => {
     const old = !shown.size && at !== undefined && Date.now() - at > 20_000;
     // Said only if the present list is not here soon: no flicker when the server is awake.
     const say = old && keptNote ? setTimeout(() => setKept(true), 1200) : undefined;
     const again = goodFor !== undefined && at !== undefined ? Date.now() - at > goodFor : old || shown.has(id) || broughtBefore(path, 3000);
-    // Not in the moment the screen opens: a refresh asked for then was sometimes never shown
-    // (measured 22.12.2026: 2 of 36), and the screen stayed as it was.
-    const ask = again ? setTimeout(() => start(() => router.refresh()), 100) : undefined;
+    if (again) start(() => router.refresh());
     shown.add(id);
     const onShow = (e: PageTransitionEvent) => { if (e.persisted) router.refresh(); };
     addEventListener("pageshow", onShow);
-    return () => { clearTimeout(ask); clearTimeout(say); removeEventListener("pageshow", onShow); };
+    return () => { clearTimeout(say); removeEventListener("pageshow", onShow); };
   }, [id, router]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!refreshing) dispatchEvent(new Event(FRESHENED)); }, [refreshing]);
   const list = next.join(" ");

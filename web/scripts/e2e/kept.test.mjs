@@ -50,7 +50,7 @@ async function run(width, height, label) {
   await slow(6);
   const ms = await entry();
   check(ms < 2500, `${label}: the list came after ${ms} ms, with the engine taking 6 s`);
-  const note = page.getByText("זו הרשימה מהפעם הקודמת");
+  let note = page.getByText("זו הרשימה מהפעם הקודמת");
   check(await note.waitFor({ timeout: 4000 }).then(() => true, () => false), `${label}: it says that this is the list from the last time`);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/kept-${label}.png` });
   const top = () => page.locator("#mslist").evaluate((e) => Math.round(e.getBoundingClientRect().top));
@@ -59,6 +59,18 @@ async function run(width, height, label) {
   await note.waitFor({ state: "detached", timeout: 20000 });
   check(await page.locator("#mslist").isVisible(), `${label}: then the present list took its place, and the note went`);
   check((await top()) === before, `${label}: the list did not move`);
+
+  // Again and again: the present list once arrived and was not shown in 7 of 59 entries (useNudge).
+  let stayed = 0;
+  for (let i = 0; i < 4; i++) {
+    await slow(2.4);
+    await entry();
+    note = page.getByText("זו הרשימה מהפעם הקודמת");
+    await note.waitFor({ timeout: 4000 }).catch(() => {});
+    if (!(await note.waitFor({ state: "detached", timeout: 6000 }).then(() => true, () => false))) stayed++;
+    await slow(0);
+  }
+  check(stayed === 0, `${label}: the old list stayed in ${stayed} of 4 more entries`);
 
   // The session is no longer valid: the login page, and the copy goes.
   await slow(0);
