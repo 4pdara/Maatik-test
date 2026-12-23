@@ -44,6 +44,8 @@ def summary(page: dict | None) -> dict:
     return {"poor_lines": poor_lines(page) if page else False,
             "recognized": page is not None, "lines": len(lines),
             "approved": sum(l["status"] == "approved" for l in lines),
+            # Approved lines with text: what a training learns from.
+            "approved_text": sum(l["status"] == "approved" and l["text"].strip() != "" for l in lines),
             # Lines whose text looks like another line's; "off": the split slipped.
             "placement": page_report(page) if page else None,
             "revision": page["revision"] if page else None}

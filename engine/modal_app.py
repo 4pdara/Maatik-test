@@ -2346,8 +2346,14 @@ def api():
     one_at_a_time = asyncio.Lock()
     last_reload = [0.0]
 
+    # These do not touch the volume here, and wait for another machine or for Modal: they must not
+    # hold everyone else back (22.12.2026: the writer's guess held the text and the scan of the page).
+    no_files = re.compile(r"/v1/(health|jobs/[^/]+|manuscripts/[^/]+/pages/[0-9]+/writer-guess)")
+
     @web.middleware("http")
     async def serialize(request: Request, call_next):
+        if request.method == "GET" and no_files.fullmatch(request.url.path):
+            return await call_next(request)
         async with one_at_a_time:
             return await call_next(request)
 
@@ -2581,7 +2587,10 @@ def api():
         versions = [_read_json(v / "metrics.json") for v in (d / "models").glob("v*")]
         versions = [v for v in versions if v]
         last = max(versions, key=lambda v: int(v["version"][1:]), default=None)
-        out = {"approved_train_lines": _approved_train_lines(slug),
+        test = set((_read_json(d / "manuscript.json", {}).get("split") or {}).get("test", []))
+        summaries = page_index.pages(slug, _page_dir(slug))
+        save_page_index()
+        out = {"approved_train_lines": sum(p["approved_text"] for n, p in summaries.items() if n not in test),
                "last_trained_lines": last["train_lines"] if last else 0,
                "last_version": last["version"] if last else None,
                "job": None}
@@ -3602,7 +3611,8 @@ def api():
         m = _read_json(_ms_dir(slug) / "manuscript.json", {})
         labels = m.get("page_labels", {})
         test = set((m.get("split") or {}).get("test", []))
-        out = [{"page": n, "label": labels.get(str(n)), "test": n in test, **p}
+        out = [{"page": n, "label": labels.get(str(n)), "test": n in test,
+                **{k: v for k, v in p.items() if k != "approved_text"}}
                for n, p in page_index.pages(slug, _page_dir(slug)).items()]
         save_page_index()
         return out

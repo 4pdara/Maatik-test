@@ -47,7 +47,9 @@ async function pass(req: NextRequest, ctx: { params: Promise<{ path: string[] }>
     const disp = r.headers.get("content-disposition");
     if (disp) headers.set("Content-Disposition", disp);
     // Scans never change (originals are never replaced), so the browser may keep them.
-    headers.set("Cache-Control", /\/(image|thumb)$/.test(joined) ? "private, max-age=86400" : "no-store");
+    // The writer's guess costs a machine each time: asked once an hour for a page.
+    headers.set("Cache-Control", r.ok && /\/(image|thumb)$/.test(joined) ? "private, max-age=86400"
+      : r.ok && /\/writer-guess$/.test(joined) ? "private, max-age=3600" : "no-store");
     return new Response(r.body, { status: r.status, headers });
   } catch (e) {
     return Response.json({ detail: `אין חיבור למנוע: ${(e as Error).message}` }, { status: 502 });

@@ -117,6 +117,47 @@ def test_home_page_asks_once(client):
     assert client.get(url).json()[0]["progress"]["first"] is None
 
 
+def test_slow_guess_does_not_hold_the_page_back(client, monkeypatch):
+    """The writer's guess waits for another machine; the page's text comes meanwhile."""
+    import threading
+    import time
+
+    import modal_app as m
+
+    slug = _seed(client)
+    asked, let_go = threading.Event(), threading.Event()
+
+    class Guess:
+        @staticmethod
+        def remote(slug, page):
+            asked.set()
+            let_go.wait(10)
+            return {"writer": None}
+
+    monkeypatch.setattr(m, "writer_guess", Guess)
+    with client:  # one event loop for both requests, as in the container
+        t = threading.Thread(target=lambda: client.get(f"/v1/manuscripts/{slug}/pages/1/writer-guess"))
+        t.start()
+        assert asked.wait(5)
+        t0 = time.monotonic()
+        got = []
+        t2 = threading.Thread(target=lambda: got.append(client.get(f"/v1/manuscripts/{slug}/pages/1").status_code))
+        t2.start()
+        t2.join(3)
+        took = time.monotonic() - t0
+        let_go.set()
+        t.join(5)
+        t2.join(5)
+    assert got == [200] and took < 2
+
+
+def test_training_counts_approved_lines_with_text(client):
+    import modal_app as m
+
+    slug = _seed(client)
+    assert client.get(f"/v1/manuscripts/{slug}/training").json()["approved_train_lines"] == 1 == m._approved_train_lines(slug)
+
+
 def test_save_page_and_conflict(client):
     slug = _seed(client)
     page = client.get(f"/v1/manuscripts/{slug}/pages/1").json()

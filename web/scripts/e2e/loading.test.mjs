@@ -55,6 +55,18 @@ async function run(width, height, label) {
   };
   await click("a manuscript", page.locator("#mslist a.mscard-link").first(), "טוען את כתב היד", page.getByRole("link", { name: /המשך הגהה/ }), "loading-manuscript");
   await click("the editor", page.getByRole("link", { name: /המשך הגהה/ }), "טוען את העמוד", page.locator("textarea, input[type=text]").first(), "loading-editor");
+  // The text and the scan are asked for before what can wait, and the next page's scan is brought ahead.
+  // Pages 3 and 4: the browser already keeps the scans of the ones opened above.
+  await slow(0);
+  await page.goto(`${BASE}/m/demo/p/3`, { waitUntil: "networkidle" });
+  await page.waitForTimeout(2500);
+  const order = (await (await fetch(`${MOCK}/mock/asked`)).json()).map((p) => p.split("?")[0]);
+  const at = (end) => order.findIndex((p) => p.endsWith(end));
+  check(at("/pages/3") >= 0 && at("/pages/3/image") >= 0, `${label}: the editor asked for the text and the scan`);
+  for (const later of ["/pages/3/writer-guess", "/pages/3/review", "/training"])
+    check(at(later) > at("/pages/3") && at(later) > -1, `${label}: ${later} was asked after the text`);
+  check(at("/pages/3/writer-guess") > at("/pages/3/image"), `${label}: the writer's guess was asked after the scan`);
+  check(at("/pages/4/image") > at("/pages/3/image"), `${label}: the next page's scan was brought ahead`);
   await click("back to the list", page.locator('nav a[href="/"]:visible').first(), "טוען את כתבי היד", page.locator("#mslist"), "loading-home");
 
   check(errors.length === 0, `${label}: no script errors ${errors.join(" | ")}`);

@@ -37,7 +37,8 @@ export function TrainButton({ slug, onOpenChange, onFinished }: {
     } catch { /* the button still works; the dialog shows the error */ }
   }, [slug]);
 
-  useEffect(() => { void check(); }, [check]);
+  // A moment after the screen, so its own text and scan are asked for first.
+  useEffect(() => { const id = setTimeout(check, 1500); return () => clearTimeout(id); }, [check]);
   const running = t?.job?.status === "running";
   useEffect(() => {
     if (!running) return;
