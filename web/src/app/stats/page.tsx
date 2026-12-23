@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { FreshOnReturn } from "@/components/FreshOnReturn";
 import { SignInAgain } from "@/components/SignInAgain";
 import { TopBar } from "@/components/TopBar";
 import { currentUser } from "@/lib/auth-server";
@@ -39,19 +40,20 @@ export default async function Stats({ searchParams }: { searchParams: Promise<{ 
   const days = PERIODS.includes(Number((await searchParams).days) as 7) ? Number((await searchParams).days) : 30;
   let data: { users: UserStats[] } | null = null;
   let error: string | null = null;
+  // The owner's assistant (Claude): only the owner uses it, so only the owner sees its cost.
+  // Asked together with the statistics: each round to the engine crosses the ocean.
+  const usage: Promise<AssistantUse | null> = canManageUsers(user.role)
+    ? engineJson<AssistantUse>(`/v1/assistant/usage?days=${days}`, user.username).catch(() => null) : Promise.resolve(null);
   try { data = await engineJson(`/v1/stats?days=${days}`, user.username); } catch (e) { error = (e as Error).message; }
   const rows = data?.users ?? [];
-  // The owner's assistant (Claude): only the owner uses it, so only the owner sees its cost.
-  let ai: AssistantUse | null = null;
-  if (canManageUsers(user.role)) {
-    try { ai = await engineJson<AssistantUse>(`/v1/assistant/usage?days=${days}`, user.username); } catch { ai = null; }
-  }
+  const ai = await usage;
   const names = new Map(rows.map((r) => [r.user, r.display_name]));
   const max = Math.max(1, ...rows.flatMap((r) => r.per_day.map((d) => d.minutes)));
 
   return (
     <>
       <TopBar user={user} />
+      <FreshOnReturn id={`stats:${days}`} at={Date.now()} goodFor={60_000} />
       <main className="gutter py-8 phone:py-5">
         <div className="mb-6 flex flex-wrap items-baseline gap-x-6 gap-y-2">
           <h1 className="title m-0">סטטיסטיקה</h1>

@@ -10,7 +10,7 @@ import { useEffect, useRef, useTransition, type ComponentProps } from "react";
 export function useAhead(): (href: string) => void {
   const router = useRouter();
   return (href) => {
-    const bring = () => { brought.set(href, Date.now()); router.prefetch(href, { kind: PrefetchKind.FULL }); };
+    const bring = () => { if (!brought.has(href)) brought.set(href, Date.now()); router.prefetch(href, { kind: PrefetchKind.FULL }); };
     if (waiting) waiting.push(bring); else bring();
   };
 }
@@ -47,6 +47,13 @@ function ready() {
   const list = waiting ?? [];
   waiting = null;
   list.forEach((bring) => bring());
+}
+
+/** Brings these ahead `first` ms from now and again a few times: a refresh makes the router forget
+ *  what it kept, and it is not always said when one is done. What is kept is not asked for again. */
+export function bringSoon(hrefs: string[], ahead: (href: string) => void, first: number): () => void {
+  const timers = [first, first + 2000, first + 5000, first + 9000].map((ms) => setTimeout(() => hrefs.forEach(ahead), ms));
+  return () => timers.forEach(clearTimeout);
 }
 
 /** A link in a long list: its screen is brought when the person is about to open it (the pointer is

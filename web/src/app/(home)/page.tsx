@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AheadLink } from "@/components/AheadLink";
+import { KeepHome } from "@/components/KeepHome";
 import { FreshOnReturn } from "@/components/FreshOnReturn";
 import { SignInAgain } from "@/components/SignInAgain";
 import { NewManuscript } from "@/components/NewManuscript";
@@ -60,7 +61,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
         {canTrain(user.role) && <Link href="/?train=1" className="btn">שפר את כל המודלים</Link>}
         <Link href="/quick" className="btn">תעתוק מהיר</Link>
       </>} />
-      <FreshOnReturn id="home" />
+      <FreshOnReturn id="home" at={error ? undefined : Date.now()} keptNote="זו הרשימה מהפעם הקודמת. היא מתעדכנת עכשיו." />
+      <KeepHome />
       <main className="gutter max-w-[1180px] py-8 phone:py-5">
         <ContinueCard />
         <div className="mb-6 flex flex-wrap items-center gap-4">

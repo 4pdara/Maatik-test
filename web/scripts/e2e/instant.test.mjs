@@ -53,7 +53,12 @@ async function run(width, height, label) {
   const open = new Set(); let last = Date.now();
   page.on("request", (r) => { open.add(r); last = Date.now(); });
   for (const ev of ["requestfinished", "requestfailed"]) page.on(ev, (r) => { open.delete(r); last = Date.now(); });
-  const settle = async () => { for (let i = 0; i < 60 && (open.size || Date.now() - last < 1500); i++) await page.waitForTimeout(100); };
+  // What a full load of a page cut off is never reported as finished.
+  const load = (path) => { open.clear(); return page.goto(`${BASE}${path}`); };
+  // A picture cut off by leaving its page may never be reported either: nothing here takes 2.6 s.
+  const asked = new Map(); page.on("request", (r) => asked.set(r, Date.now()));
+  const busy = () => [...open].some((r) => Date.now() - asked.get(r) < 2600) || Date.now() - last < 1500;
+  const settle = async () => { await page.waitForTimeout(300); for (let i = 0; i < 60 && busy(); i++) await page.waitForTimeout(100); };
   const quick = async (what, link, shown) => {
     await settle();
     hold = 2000;
@@ -71,7 +76,7 @@ async function run(width, height, label) {
   await page.fill("input[name=password]", "secret-password-1");
   await page.getByRole("button", { name: "כניסה" }).click();
   await page.locator("#mslist").waitFor();
-  await page.goto(`${BASE}/m/demo/p/1`);
+  await load("/m/demo/p/1");
   await has("עמוד 1 שורה 1");
   await quick("the next page", to(2), () => has("עמוד 2 שורה 1"));
   await quick("the page after it", to(3), () => has("עמוד 3 שורה 1"));
@@ -111,8 +116,12 @@ async function run(width, height, label) {
   await quick("back to the manuscript", page.locator('a[href="/m/demo"]').first(), () => list.waitFor({ state: "attached" }));
   await quick("back to the list", page.locator('a[href="/"]').first(), () => page.locator("#mslist").waitFor());
 
+  // The bar's screens: the statistics and "more".
+  await quick("the statistics", page.locator('nav a[href="/stats"]:visible').first(), () => page.getByRole("heading", { name: "סטטיסטיקה" }).and(page.locator("main:not([aria-busy]) h1")).waitFor());
+  await quick("more", page.locator('nav a[href="/more"]:visible').first(), () => page.locator('main form[action="/api/logout"]').waitFor());
+
   // The screen the tab was opened on is kept too: the list, a manuscript, and back.
-  await page.goto(`${BASE}/`);
+  await load("/");
   await settle();
   await page.locator('#mslist a[href="/m/demo"]').first().evaluate((e) => e.click());
   await list.waitFor({ state: "attached" });

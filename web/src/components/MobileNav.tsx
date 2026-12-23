@@ -1,5 +1,7 @@
 "use client";
 
+import { AheadLink, bringSoon, useAhead } from "./AheadLink";
+import { FRESHENED } from "./FreshOnReturn";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -14,6 +16,24 @@ export function readLastPlace(): LastPlace | null {
 }
 
 const HIDDEN = [/^\/login/, /^\/join/];
+
+/** Brings the bar's screens ahead once the present one is calm, so that a tap on them opens at once
+ *  (the owner, 22.12.2026: the statistics and "more" opened slowly). Once in the layout.
+ *  The list also while it is shown: a refresh makes the router forget it, and going into a
+ *  manuscript and straight back would wait. */
+function BringTabs() {
+  const path = usePathname() ?? "/";
+  const ahead = useAhead();
+  useEffect(() => {
+    if (HIDDEN.some((re) => re.test(path)) || document.querySelector("[data-no-nav]")) return;
+    const hrefs = ["/", "/more", "/stats", "/quick"].filter((h) => h === "/" || h !== path);
+    let stop = bringSoon(hrefs, ahead, 1000);
+    const again = () => { stop(); stop = bringSoon(hrefs, ahead, 1000); };
+    addEventListener(FRESHENED, again);
+    return () => { stop(); removeEventListener(FRESHENED, again); };
+  }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
 
 /** The phone's bottom bar: icons only (the names are their labels), always in the same place.
  *  Not on the login and sign-up pages. On a computer it is not shown. */
@@ -40,14 +60,15 @@ export function MobileNav() {
   if (hidden) return null;
   return (
     <>
+    <BringTabs />
     {/* Room at the end of the page for the fixed bar, so the last thing on a long page can be
         scrolled above it (a padding on the body does not do this: the body is one screen tall). */}
     <div className="mobile-nav-spacer" aria-hidden="true" />
     <nav aria-label="ניווט" className="mobile-nav">
       {tabs.map((t) => (
-        <Link key={t.label} href={t.href} aria-label={t.hint ?? t.label} title={t.hint ?? t.label} aria-current={t.on ? "page" : undefined} className="mobile-tab">
+        <AheadLink key={t.label} href={t.href} aria-label={t.hint ?? t.label} title={t.hint ?? t.label} aria-current={t.on ? "page" : undefined} className="mobile-tab">
           <span className="pill"><t.icon size={24} strokeWidth={1.5} aria-hidden="true" /></span>
-        </Link>
+        </AheadLink>
       ))}
     </nav>
     </>
@@ -63,10 +84,10 @@ export function NavRail() {
     <nav aria-label="ניווט" className="nav-rail">
       <Link href="/" className="rail-brand">מעתיק</Link>
       {tabs.map((t) => (
-        <Link key={t.label} href={t.href} title={t.hint ?? t.label} aria-current={t.on ? "page" : undefined} className="rail-tab">
+        <AheadLink key={t.label} href={t.href} title={t.hint ?? t.label} aria-current={t.on ? "page" : undefined} className="rail-tab">
           <span className="pill"><t.icon size={22} strokeWidth={1.5} aria-hidden="true" /></span>
           {t.label}
-        </Link>
+        </AheadLink>
       ))}
     </nav>
   );
