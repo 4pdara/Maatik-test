@@ -1,0 +1,44 @@
+name: sealed-lines
+
+# Some lines of one page of the test site, sealed to a public key (.github/scripts/sealed_lines.py):
+# nothing readable reaches the public log. Read only, no paid call.
+on:
+  workflow_dispatch:
+    inputs:
+      slug: { type: string, required: true }
+      page: { type: string, required: true }
+      lines: { description: "e.g. 9-12", type: string, required: true }
+      pubkey: { description: "RSA public key, base64 DER", type: string, required: true }
+
+permissions:
+  contents: read
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4 pillow==12.0.0 cryptography==46.0.3
+      - name: Only the test environment
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - name: Seal
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          SLUG: ${{ inputs.slug }}
+          PAGE: ${{ inputs.page }}
+          LINES: ${{ inputs.lines }}
+          PUB: ${{ inputs.pubkey }}
+        run: |
+          case "$SLUG" in *[!a-z0-9-]*) exit 1;; esac
+          case "$PAGE" in *[!0-9]*) exit 1;; esac
+          case "$LINES" in *[!0-9-]*) exit 1;; esac
+          case "$PUB" in *[!A-Za-z0-9+/=]*) exit 1;; esac
+          python .github/scripts/sealed_lines.py "$SLUG" "$PAGE" "$LINES" "$PUB"
