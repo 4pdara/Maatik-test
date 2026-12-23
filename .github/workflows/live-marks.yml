@@ -1,0 +1,55 @@
+name: live-marks
+
+# Whether the AI check's marks can show in the editor on the test site's real pages (23.12.2026):
+# numbers per reviewed page (.github/scripts/live_marks.py), then the reviewed page with the most
+# items opened in Chromium with this commit's editor, against the mock engine serving that page and
+# its review (MOCK_REAL), and the marks counted at 1440 and 390 (scripts/e2e/live-marks.mjs).
+# Read only, no paid call. The log is public: numbers only, no text and no screenshots.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4 pillow==12.0.0 rapidfuzz==3.14.6
+      - name: Only the test environment
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - name: Numbers per reviewed page
+        id: nums
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: python .github/scripts/live_marks.py
+      - uses: actions/setup-node@v4
+        if: steps.nums.outputs.pick_slug != ''
+        with:
+          node-version: "22"
+      - name: The editor on that page
+        if: steps.nums.outputs.pick_slug != ''
+        working-directory: web
+        env:
+          MAATIK_ENGINE_URL: http://127.0.0.1:8765
+          MAATIK_API_TOKEN: mock
+          MAATIK_WEB_PASSWORD: ci-session-secret-123456
+        run: |
+          npm ci > /dev/null
+          npx next build > /dev/null
+          MOCK_REAL=$RUNNER_TEMP/live python scripts/e2e/mock_engine.py > /dev/null 2>&1 &
+          npx next start -p 3100 > /dev/null 2>&1 &
+          for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:3100/login && break; sleep 1; done
+          npm i --no-save playwright@1 > /dev/null && npx playwright install --with-deps chromium > /dev/null 2>&1
+          node scripts/e2e/live-marks.mjs
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/live"
