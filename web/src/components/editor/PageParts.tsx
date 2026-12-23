@@ -36,20 +36,6 @@ export function PageStrip({ slug, pages, current, live }: {
   );
 }
 
-/** The lines of the page as small cells: approved filled, the active one dark. */
-export function LineBar({ lines, activeId, onPick }: { lines: Line[]; activeId: string | null; onPick: (id: string) => void }) {
-  if (lines.length < 2) return null;
-  return (
-    <span className="flex w-[200px] max-w-full items-center gap-[2px] phone:w-full" role="group" aria-label="השורות בעמוד">
-      {lines.map((l, i) => (
-        <button key={l.id} type="button" onClick={() => onPick(l.id)} tabIndex={-1}
-                className={`h-1.5 min-w-[2px] flex-1 cursor-pointer rounded-[1px] ${l.id === activeId ? "bg-ink" : l.status === "approved" ? "bg-[var(--approved)]" : "bg-line"}`}
-                aria-label={`שורה ${i + 1}`} title={`שורה ${i + 1}${l.status === "approved" ? ": מאושרת" : ""}`} />
-      ))}
-    </span>
-  );
-}
-
 /** How the scan is shown: for reading only. Recognition and training always use the scan itself. */
 export function ViewSwitch({ view, onChange }: { view: ScanFilter; onChange: (v: ScanFilter) => void }) {
   const hint = "לקריאה בלבד. הזיהוי והאימון תמיד על הסריקה עצמה.";
@@ -70,66 +56,6 @@ export function ViewSwitch({ view, onChange }: { view: ScanFilter; onChange: (v:
         </select>
       </label>
     </>
-  );
-}
-
-/** "The whole page" beside the line view: the page as running text, or the whole scan.
- *  On a narrow screen it sits under the line and opens with a tap. */
-export function PagePanel({ tab, onTab, tools, text, scan, approved, total }: {
-  tab: "text" | "scan"; onTab: (t: "text" | "scan") => void; tools: React.ReactNode;
-  text: React.ReactNode; scan: React.ReactNode; approved: number; total: number;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <aside className="min-w-0 border border-line bg-surface phone:hidden lg:sticky lg:top-[76px]" aria-label="הדף כולו">
-      <button type="button" className="flex w-full items-center justify-between px-4 py-3 text-start font-semibold lg:hidden" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        הדף כולו <span className="num text-[14px] font-normal text-muted">אושרו {approved} מתוך {total} <ChevronDown {...ICON} className={`inline ${open ? "rotate-180" : ""}`} /></span>
-      </button>
-      <div className={open ? "border-t border-line lg:border-0" : "max-lg:hidden"}>
-        <div className="flex border-b border-line px-2" role="tablist">
-          {(["text", "scan"] as const).map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} onClick={() => onTab(t)}
-                    className={`-mb-px border-b-2 px-3 py-2.5 text-[15px] ${tab === t ? "border-accent font-semibold text-ink" : "border-transparent text-muted hover:text-ink"}`}>
-              {t === "text" ? "הדף כטקסט" : "הסריקה המלאה"}
-            </button>
-          ))}
-        </div>
-        <div className="border-b border-line px-3 py-2.5">{tools}</div>
-        {tab === "text" ? text : <div className="p-2">{scan}</div>}
-      </div>
-    </aside>
-  );
-}
-
-/** The page as running text, as in a book: approved lines dark, the active line tinted, the
- *  rest muted. A click on a line opens it. */
-export function PageText({ lines, activeId, onPick }: { lines: Line[]; activeId: string | null; onPick: (id: string) => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = box.current?.querySelector<HTMLElement>(`[data-pl="${activeId}"]`);
-    const b = box.current;
-    if (!el || !b) return;
-    const r = el.getBoundingClientRect(), br = b.getBoundingClientRect();
-    if (r.top < br.top || r.bottom > br.bottom) b.scrollBy({ top: r.top - br.top - br.height / 3, behavior: "smooth" });
-  }, [activeId]);
-  return (
-    <div ref={box} className="max-h-[calc(100dvh-260px)] min-h-[200px] overflow-auto px-4 py-3 font-text text-[19px] leading-[33px] max-lg:max-h-[60dvh]">
-      {lines.map((l, i) => {
-        const on = l.id === activeId;
-        return (
-          <span key={l.id}>
-            <span data-pl={l.id} role="button" tabIndex={-1} onClick={() => onPick(l.id)}
-                  className={`cursor-pointer rounded-[2px] px-0.5 hover:underline hover:decoration-line-strong ${on ? "bg-accent-tint text-ink outline outline-1 outline-accent" : l.status === "approved" ? "text-ink" : "text-muted"}`}>
-              <sup className="num me-0.5 font-ui text-[11px] text-muted">{i + 1}</sup>
-              {!l.text ? <span className="font-ui text-[14px]">(שורה ריקה)</span>
-                : !l.marks?.length ? l.text
-                : markedRuns(l.text, l.marks).map((r, j) => !r.mark ? r.text
-                  : <span key={j} className={`tmark-text tmark-${r.mark.kind}${r.mark.start === r.mark.end ? " tmark-point" : ""}`} title={markTitle(r.mark)}>{r.text}</span>)}
-            </span>{" "}
-          </span>
-        );
-      })}
-    </div>
   );
 }
 

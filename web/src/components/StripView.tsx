@@ -297,51 +297,6 @@ export function WordCrop({ img, line, box, height, label }: {
   return <canvas ref={ref} style={{ width: cssW || undefined, maxWidth: "100%", height: "auto", display: "block" }} role="img" aria-label={label} />;
 }
 
-/** The scan strip of the line view: the line before (small, faded), the line being edited
- *  (large), the text field right under it, and the line after. The eye moves a few pixels
- *  between the writing and the transcription, not across the screen. */
-export function StripScan({ img, lines, index, onGo, marks = true, onMarks, children }: {
-  img: Scan | null; lines: Line[]; index: number; onGo: (i: number) => void; children: React.ReactNode;
-  /** The doubt underlines under the line ("marks on the scan", the same choice as in the page view). */
-  marks?: boolean; onMarks?: (on: boolean) => void;
-}) {
-  const narrow = useNarrow();
-  const prev = lines[index - 1], cur = lines[index], next = lines[index + 1];
-  const ctx = (l: Line | undefined, i: number, where: string) => l && (
-    <button type="button" onClick={() => onGo(i)} title={`ל${where}, שורה ${i + 1}`}
-            className="grid w-full cursor-pointer grid-cols-[36px_minmax(0,1fr)] items-center gap-2 px-3 py-1 text-start opacity-55 hover:opacity-80 phone:grid-cols-[24px_minmax(0,1fr)] phone:px-1.5">
-      <span className="num text-center text-[13px] text-muted">{i + 1}</span>
-      <span className="flex min-w-0 justify-start">
-        {img ? <LineCrop img={img} line={l} maxHeight={34} marks={false} label={`שורה ${i + 1} בסריקה`} /> : <span className="block h-8" />}
-      </span>
-    </button>
-  );
-  return (
-    <div className="border border-line bg-scan">
-      {ctx(prev, index - 1, "שורה הקודמת")}
-      <div className={`grid grid-cols-[36px_minmax(0,1fr)] items-center gap-2 px-3 pt-2 phone:grid-cols-[24px_minmax(0,1fr)] phone:px-1.5 ${prev ? "border-t border-line/60" : ""}`}>
-        <span className="grid justify-items-center gap-1">
-          <span className="num text-center text-[15px] font-bold text-accent">{index + 1}</span>
-          {onMarks && (
-            <button type="button" onClick={() => onMarks(!marks)} aria-pressed={marks}
-                    title={marks ? "הסתר את סימוני הספק מתחת לשורה" : "הצג את סימוני הספק מתחת לשורה"}
-                    className="grid h-7 w-7 cursor-pointer place-items-center text-muted hover:text-ink phone:h-6 phone:w-6">
-              {marks ? <Eye size={16} strokeWidth={1.5} aria-hidden="true" /> : <EyeOff size={16} strokeWidth={1.5} aria-hidden="true" />}
-              <span className="sr-only">{marks ? "סימונים על הסריקה: מוצגים" : "סימונים על הסריקה: מוסתרים"}</span>
-            </button>
-          )}
-        </span>
-        {/* The whole line is in view: a long line on a narrow screen is folded into rows. */}
-        <span className="flex min-w-0 justify-start">
-          {cur && (img ? <LineCrop img={img} line={cur} maxHeight={narrow ? 64 : 96} minHeight={narrow ? 44 : 52} marks={marks} label={`שורה ${index + 1} בסריקה`} /> : <span className="block h-20" />)}
-        </span>
-      </div>
-      <div className="px-3 pb-3 ps-[56px] pt-1 phone:px-2">{children}</div>
-      {ctx(next, index + 1, "שורה הבאה")}
-    </div>
-  );
-}
-
 /** A phone: narrow, or a phone turned on its side (touch, low). Same as the "phone" variant in globals.css. */
 export function useNarrow(): boolean {
   const [narrow, setNarrow] = useState(false);

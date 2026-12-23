@@ -13,10 +13,9 @@ import type { Line, Manuscript, Page, PageSummary, Point, Region, TextMarkKind }
 import { carryMarks, joinMarks, pieceMarks, toggleMark, TEXT_MARK_LABEL } from "@/lib/textmarks";
 import { DoubtContext, dictionaryOnly, firstDoubtSpan, formOf, spanBox, wordMarks, type AiApplied, type AiSuggestion, type DoubtMap } from "./doubt";
 import { ScanView, boxOf, quadFrom, quadOf, type Quad } from "./ScanView";
-import { StripScan, useScan } from "./StripView";
+import { useScan } from "./StripView";
 import { ToolBelt, ToolStrip, useBars, useToolbox, type Tool, type ToolGroup } from "./Toolbox";
 import { LAST_KEY } from "./MobileNav";
-import { Sheet } from "./MobileMenu";
 import { Modal } from "./Modal";
 import { canRunCostly } from "@/lib/roles";
 import { AssistantDialog } from "./Assistant";
@@ -26,7 +25,7 @@ import { SearchDialog } from "./SearchDialog";
 import { TopBar, type BarUser } from "./TopBar";
 import { TrainButton } from "./TrainButton";
 import { Toast, useToast } from "./Toast";
-import { LineBar, PagePanel, PageStrip, PageText, PageTools, SaveBadge, ViewSwitch } from "./editor/PageParts";
+import { PageStrip, PageTools, SaveBadge, ViewSwitch } from "./editor/PageParts";
 import { Suggestions } from "./editor/Suggestions";
 import { LineList } from "./editor/LineList";
 import { LineField } from "./editor/LineField";
@@ -34,9 +33,6 @@ import { LineActions, MoreMenu } from "./editor/LineActions";
 import { KeysDialog } from "./editor/KeysDialog";
 import { ICON, VIEW_LABEL, type SaveState, type ScanFilter } from "./editor/shared";
 import { calibratedName } from "@/lib/modelName";
-/** "strip": one line at a time, the field inside the scan strip (the default).
- *  "side": the whole scan beside the list of lines (also where lines are drawn, split and boxed). */
-type Mode = "strip" | "side";
 
 // Headings, page numbers and catchwords: approved one by one, never by "approve the page".
 const OUTSIDE_TEXT: Region[] = ["heading", "folio", "catchword", "decoration"];
@@ -90,12 +86,11 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
     [page?.doubt, known, aiMap, appliedMap, engineMarks, aiBusyNow]); // eslint-disable-line react-hooks/exhaustive-deps
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [mode, setMode] = useState<Mode>("strip");
+  // One way to proofread, "the page and the scan" (its two views): the old one-line mode is gone
+  // from the code (the owner, 23.12.2026: "צריך למחוק את העיצוב הישן לגמרי מהקוד").
   // The size of the transcription in the line view's field (remembered).
   const [fsize, setFsize] = useState(30);
-  const [panelTab, setPanelTab] = useState<"text" | "scan">("text");
   // On a phone, "the whole page" opens as a sheet from the bottom.
-  const [pageSheet, setPageSheet] = useState(false);
   const [zoom, setZoom] = useState(1);
   // Line numbers on the scan: on unless the person turned them off (remembered).
   const [showOrder, setShowOrder] = useState(true);
@@ -164,7 +159,6 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
 
   // ---------------------------------------------------------------- load
   useEffect(() => {
-    try { setMode(localStorage.getItem("maatik-mode") === "side" ? "side" : "strip"); } catch { /* no storage */ }
     try { const f = Number(localStorage.getItem("maatik-field-size")); if (f >= 22 && f <= 42) setFsize(f); } catch { /* no storage */ }
     try { const v = localStorage.getItem("maatik-view") as ScanFilter | null; if (v && v in VIEW_LABEL) setView(v); } catch { /* no storage */ }
     try { setShowModel(localStorage.getItem("maatik-show-model") === "1"); } catch { /* no storage */ }
@@ -529,7 +523,6 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   function stopPicking() { setPicking(false); setPicked(new Set()); lastPicked.current = null; }
   /** Choose lines to approve together: the list of lines shows the ticks, so the page view opens. */
   function startPicking(ids: string[]) {
-    if (mode !== "side") switchMode("side");
     setPicking(true); setPicked(new Set(ids));
   }
   function approvePicked() {
@@ -601,7 +594,6 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   function setRegion(region: Region) { if (active) update(active.id, { region }); }
 
   function startDrawing() {
-    setMode("side");
     setDrawing([]);
     toast.show("לחץ בסריקה על תחילת השורה החסרה ואחר כך על סופה, על קו הכתיבה.", 6000);
   }
@@ -916,7 +908,6 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   }
   /** Put the lines in reading order by clicking them, from the given line on (null: from the top). */
   function startOrder(fromId: string | null) {
-    setMode("side");
     setDrawing(null);
     setBoxEdit(null);
     setOrderFrom(fromId);
@@ -1035,14 +1026,12 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
     setActiveId(id);
   }
   function startTool(t: "merge" | "split") {
-    if (t === "split") setMode("side");
     setDrawing(null);
     setBoxEdit(null);
     setTool(t);
   }
   function startBox() {
     if (!active) return;
-    setMode("side");
     setDrawing(null);
     setTool(null);
     // A frame shaped freely before (four corners) is shown as it is; otherwise the line's box.
@@ -1183,11 +1172,6 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
     setSearchOpen(sel);
   }
 
-  function switchMode(m: Mode) {
-    setMode(m);
-    try { localStorage.setItem("maatik-mode", m); } catch { /* no storage */ }
-  }
-
   // ---------------------------------------------------------------- render
   const approved = lines.filter((l) => l.status === "approved").length;
   const pending = lines.filter((l) => l.status !== "approved" && !OUTSIDE_TEXT.includes(l.region));
@@ -1197,17 +1181,17 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
     wheelZoom.current = fromWheel;
     setZoom(next);
   }
-  useScrollSync(listBox, scanBox, lines, page?.image.width ?? 1, together && mode === "side");
+  useScrollSync(listBox, scanBox, lines, page?.image.width ?? 1, together);
   // "The page and the scan": the active line on the scan level with its row of text, once the
   // list has scrolled the row into view. Always, also with "scroll together" off (the owner,
   // 15.12.2026: the line of the manuscript stays opposite its line in the editor).
   useEffect(() => {
     if (wheelZoom.current) { wheelZoom.current = false; return; }
-    if (mode !== "side" || !active || !page) return;
+    if (!active || !page) return;
     const t = setTimeout(() => alignScanToRow(listBox.current, scanBox.current, active, page.image.width), 60);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeId, mode, together, zoom]);
+  }, [activeId, together, zoom]);
   const modelDiffers = lines.filter((l) => l.source === "engine" && l.engine_text && l.engine_text !== l.text).length;
   const pageNos = pages.map((p) => p.page);
   const pos = pageNos.indexOf(pageNo);
@@ -1321,17 +1305,6 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
     try { localStorage.setItem(LAST_KEY, JSON.stringify({ slug, page: pageNo, name: manuscript.name ?? slug, line: idx >= 0 ? idx + 1 : undefined })); } catch { /* no storage */ }
   }, [slug, pageNo, manuscript.name, page, idx]);
   const saveText = { saved: "נשמר", pending: "יישמר בעוד רגע", saving: "שומר…", error: "לא נשמר" }[save.kind];
-  const modeSwitch = (
-    <div className="flex" role="group" aria-label="תצוגה">
-      {(["strip", "side"] as Mode[]).map((m) => (
-        <button key={m} className={`btn min-h-10 flex-1 ${mode === m ? "border-accent bg-accent-tint font-semibold" : ""} ${m === "strip" ? "rounded-e-none" : "rounded-s-none border-s-0"}`}
-                aria-pressed={mode === m} onClick={() => switchMode(m)}
-                title={m === "strip" ? "שורה אחת בכל פעם, השדה בתוך הסריקה" : "כל הסריקה מול רשימת השורות. כאן מוסיפים, מפצלים ומתאימים גבולות"}>
-          {m === "strip" ? "שורה" : "הדף והסריקה"}
-        </button>
-      ))}
-    </div>
-  );
   const trainButton = (
     <TrainButton slug={slug} onOpenChange={(o) => { setTrainOpen(o); if (!o) focusField(); }}
                  onFinished={(t) => toast.show(t.job?.status === "done"
@@ -1393,10 +1366,6 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   // on a computer: "all this doubling of the page and the scan and line facing line"; 19.12.2026:
   // the phone too, and so the Android app). The one-line view is left only between the two
   // (a narrow laptop, a tablet on its side), where neither switch is shown.
-  // 23.12.2026: also between the two (a window narrower than 1280, a laptop with a scaled screen):
-  // the owner saw the old "line" view come back there and asked for the design as it is now.
-  const oneView = true;
-  useEffect(() => { if (mode !== "side") setMode("side"); }, [mode]);
 
   const { scan: scanImg, src: shownSrc } = useScan(scanSrc, view === "original" ? lightImageUrl(slug, pageNo, manuscript.numbering) : null, page?.image ?? null);
   // What can wait asks the engine only once the scan is here (22.12.2026): the kept guess of the
@@ -1438,12 +1407,12 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   const changeOrdSize = (v: "s" | "m" | "l") => { setOrdSize(v); try { localStorage.setItem("maatik-ord-size", v); } catch { /* no storage */ } };
   const scanWork = drawing !== null || tool === "split" || tool === "order" || !!boxEdit;
   const fullScan = sideView ? sideView === "page" : !bars;
-  const facing = mode === "side" && !fullScan && !scanWork;
+  const facing = !fullScan && !scanWork;
   // Page facing page on a phone (the owner, 23.12.2026: "it means nothing in the app now": the
   // scan's box was filled by its own controls and the notice, and no scan was left). One screen that
   // does not scroll: the scan above, the transcription below, each scrolling in its own half and
   // taking the other with it. While something is done on the scan itself it has the whole screen.
-  const split = bars && mode === "side" && !facing;
+  const split = bars && !facing;
   const scanAlone = split && scanWork && tool !== "order";
   // The two ways to see "the page and the scan": in the top bar, which is always in sight; on a
   // phone in its ⋮ (the owner, 23.12.2026: "why must I go all the way up to switch between them").
@@ -1511,8 +1480,8 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
       hint: "מי כתב את העמוד הזה. כשבכתב היד יש כמה כותבים (אגרות, מסמכים), קובעים לכל עמוד. ממנו המודל לומד לזהות כותבים." },
       { id: "search", label: "חיפוש והחלפה", icon: <Search {...T} />, onClick: openSearch,
         hint: "מחפשים מילה בכל כתב היד ומחליפים אותה (Alt+F)." },
-      ...(mode === "side" ? [{ id: "fullscan", label: fullScan ? "שורה מול שורה" : "עמוד מול עמוד", icon: <FileText {...T} />, onClick: () => changeFullScan(!fullScan),
-        hint: fullScan ? "כל שורה: החיתוך שלה מהסריקה והטקסט שלה צמודים." : "כל הסריקה מול כל התעתוק. חוזרת לבד כשמציירים, מפצלים או מסדרים." }] : []),
+      { id: "fullscan", label: fullScan ? "שורה מול שורה" : "עמוד מול עמוד", icon: <FileText {...T} />, onClick: () => changeFullScan(!fullScan),
+        hint: fullScan ? "כל שורה: החיתוך שלה מהסריקה והטקסט שלה צמודים." : "כל הסריקה מול כל התעתוק. חוזרת לבד כשמציירים, מפצלים או מסדרים." },
     ] },
   ];
   const moreTools: Tool[] = [
@@ -1549,7 +1518,7 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   // there is no such bar, right above the bottom bar).
   // The view switch is in the ⋮ of the top bar and only there.
   const beltGroups = toolGroups.map((g) => ({ ...g, tools: g.tools.filter((t) => t.id !== "fullscan") }));
-  const belt = bars && page && <ToolBelt ai={aiTools} groups={beltGroups} more={moreTools} low={mode === "side" || !active} />;
+  const belt = bars && page && <ToolBelt ai={aiTools} groups={beltGroups} more={moreTools} low />;
 
   const placementText = (
     <>
@@ -1670,13 +1639,12 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
 
   return (
     <DoubtContext.Provider value={doubtMap}>
-    <div className={`flex flex-col max-lg:overflow-x-clip ${split ? "split-screen" : `min-h-dvh ${mode === "side" ? "lg:h-dvh" : ""}`}`}>
+    <div className={`flex flex-col max-lg:overflow-x-clip ${split ? "split-screen" : "min-h-dvh lg:h-dvh"}`}>
       <TopBar crumbs={crumbs} user={user} back={`/m/${slug}`}
               title={active ? `שורה ${idx + 1} מתוך ${lines.length}` : `עמוד ${pageNo}`}
               subtitle={`${manuscript.name ?? slug} · עמוד ${pageNo}${page ? ` · אושרו ${approved}` : ""} · ${saveText}`}
-              icons={mode === "strip" && page ? <button type="button" className="mhead-btn" aria-label="הדף כולו" onClick={() => setPageSheet(true)}><FileText size={22} strokeWidth={1.5} aria-hidden="true" /></button> : null}
               menu={<>
-                {bars ? viewButtons : !oneView && modeSwitch}
+                {bars && viewButtons}
                 <div className="grid grid-cols-2 gap-2">
                   {prevPage ? <Link href={`/m/${slug}/p/${prevPage}`} className="btn"><ChevronRight {...ICON} /> עמוד <span className="num">{prevPage}</span></Link> : <span className="btn opacity-40" aria-hidden>אין עמוד קודם</span>}
                   {nextPage ? <Link href={`/m/${slug}/p/${nextPage}`} className="btn">עמוד <span className="num">{nextPage}</span> <ChevronLeft {...ICON} /></Link> : <span className="btn opacity-40" aria-hidden>אין עמוד הבא</span>}
@@ -1692,7 +1660,6 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
         {/* On a computer the two views of the page, from the first paint (no flash of the old
             "line" switch while the page loads); elsewhere the mode switch and the bar's icons. */}
         {bars ? viewButtons : <span className="wide-only">{viewButtons}</span>}
-        {/* Between a phone and a wide computer the same two views (no old "line" mode). */}
         {!bars && <span className="wide-hide">{viewButtons}</span>}
         {/* With the toolbox beside the work these are in it; the bar keeps the view and training. */}
         <span className="wide-hide contents">
@@ -1734,56 +1701,7 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
       {loadError && <main className="gutter py-10"><p className="alert alert-danger">לא הצלחתי לטעון את העמוד: נסה לרענן את הדף בעוד דקה. <span className="eyebrow block" dir="auto">{loadError}</span></p></main>}
       {!page && !loadError && <main className="gutter py-10 text-muted">טוען את העמוד…</main>}
 
-      {page && mode === "strip" && (
-        <main className={`gutter grid flex-1 items-start gap-6 py-4 phone:gap-3 bars:pb-[160px] phone:pt-3 ${wide ? "grid-cols-[minmax(0,1fr)_380px]" : "lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_400px]"}`}>
-          <section className="grid min-w-0 gap-4" aria-label="השורה">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              {active && (
-                <span className="num text-[15px] text-muted phone:hidden">
-                  שורה <b className="font-semibold text-ink">{idx + 1}</b> מתוך <b className="font-semibold text-ink">{lines.length}</b> · אושרו <b className="font-semibold text-ink">{approved}</b>
-                </span>
-              )}
-              <LineBar lines={lines} activeId={activeId} onPick={pickLine} />
-              <span className="flex-1 phone:hidden" />
-              <span className="phone:hidden"><ViewSwitch view={view} onChange={changeView} /></span>
-            </div>
-            {toolBanners}
-            {windowsBanner}
-            {active ? (
-              <>
-                <StripScan img={scanImg} lines={lines} index={idx} onGo={go} marks={showMarks} onMarks={changeMarks}>
-                  <LineField {...fieldProps} size={fsize} onSize={changeFsize} />
-                </StripScan>
-                <LineActions {...actionProps} fixedBar onNext={() => go(idx + 1)} slim={wide || bars}
-                             mobileExtra={<ViewSwitch view={view} onChange={changeView} />} />
-              </>
-            ) : (
-              <div className="grid justify-items-start gap-3 border border-line bg-surface p-5">
-                <p className="m-0">המנוע לא מצא שורות בעמוד הזה.</p>
-                <button className="btn" onClick={startDrawing}><Plus {...ICON} /> הוסף שורה בסריקה</button>
-              </div>
-            )}
-          </section>
-          {pageSheet && (
-            <Sheet title={`הדף כולו · עמוד ${pageNo}`} onClose={() => setPageSheet(false)}>
-              {pageTools}
-              <div className="border border-line bg-paper" onClick={(e) => { if ((e.target as HTMLElement).closest("[data-pl]")) setPageSheet(false); }}>
-                <PageText lines={lines} activeId={activeId} onPick={pickLine} />
-              </div>
-            </Sheet>
-          )}
-          <PagePanel tab={panelTab} onTab={setPanelTab} tools={wide ? (confirmPage ? pageTools : null) : pageTools} approved={approved} total={lines.length}
-                     text={<PageText lines={lines} activeId={activeId} onPick={pickLine} />}
-                     scan={<div className="flex h-[70dvh] min-h-[420px] flex-col">
-                       <ScanView src={shownSrc} width={page.image.width} height={page.image.height} lines={lines}
-                                 activeId={activeId} zoom={1} showOrder={showOrder} ordSize={ordSize} marks={showMarks} drawing={null}
-                                 onPick={pickLine} onPoint={() => {}} />
-                     </div>} />
-          {belt}
-        </main>
-      )}
-
-      {page && mode === "side" && (
+      {page && (
         <main className={split ? "split-main" : `${facing ? "px-4 phone:px-2" : "gutter"} grid min-h-0 flex-1 ${facing ? "grid-cols-1" : "grid-cols-[minmax(0,1.85fr)_minmax(400px,1fr)]"} gap-7 py-4 max-lg:grid-cols-1 lg:grid-rows-[minmax(0,1fr)] bars:pb-[150px]`}>
           <section className={`flex min-h-0 min-w-0 flex-col ${split ? `split-scan gap-2 ${scanAlone ? "split-alone" : ""}` : "gap-3 max-lg:h-[48dvh]"} ${facing ? "hidden" : ""}`} aria-label="הסריקה">
             <div className="split-look flex flex-wrap items-center gap-x-3 gap-y-2">

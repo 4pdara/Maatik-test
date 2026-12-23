@@ -1,5 +1,5 @@
 // A computer window narrower than 1280 (a laptop with a scaled screen, a window not full width):
-// the editor shows the design of today, the two views "עמוד מול עמוד | שורה מול שורה", and not the
+// the editor shows the design of today, the two views "עמוד מול עמוד | שורה מול שורה". The old
 // old "שורה | הדף והסריקה" switch (the owner, 23.12.2026: "זה חזר לעיצוב ישן"). At 1100 and 1279.
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
