@@ -1,7 +1,7 @@
 // A computer window narrower than 1280 (the Windows app on a scaled screen, a window not full
 // width): the computer's design, the same as at 1440: the toolbox, "עמוד מול עמוד | שורה מול שורה",
 // line facing line with its column of reading suggestions; no old "שורה | הדף והסריקה" switch and
-// no old "כלי העמוד" menu (the owner, 23.12.2026). At 1100, 1279 and 1440, with a JPEG of each view
+// no old "כלי העמוד" menu (the owner, 23.12.2026). At 768, 1024, 1100, 1279 and 1440, with a JPEG of each view
 // in the log (synthetic page only).
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -12,7 +12,16 @@ async function shot(page, name) {
   const buf = await page.screenshot({ type: "jpeg", quality: 50 });
   console.log(`SHOT-BEGIN ${name}`); console.log(buf.toString("base64")); console.log(`SHOT-END ${name}`);
 }
-for (const width of [1100, 1279, 1440]) {
+// A guard in the code too: no width threshold for the computer's design may come back (the owner,
+// 23.12.2026: "שיזכור את זה שלא ישבר עוד פעם").
+import { readFileSync } from "node:fs";
+const src = (f) => readFileSync(new URL(`../../src/${f}`, import.meta.url), "utf8");
+for (const f of ["components/Toolbox.tsx", "app/globals.css", "components/Editor.tsx"]) {
+  const t = src(f);
+  check(!/min-width:\s*1280px/.test(t), `${f}: no 1280 px threshold for the computer's design`);
+}
+check(!/StripScan|PageText|switchMode/.test(src("components/Editor.tsx")), "Editor.tsx: no old one-line mode");
+for (const width of [768, 1024, 1100, 1279, 1440]) {
   const b = await chromium.launch();
   const page = await (await b.newContext({ viewport: { width, height: 820 } })).newPage();
   await page.goto(`${BASE}/login`);
