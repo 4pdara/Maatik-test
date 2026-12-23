@@ -177,7 +177,9 @@ if os.environ.get("MOCK_REAL"):
 def image():
     im = Image.new("RGB", (W, H), (236, 226, 204)); d = ImageDraw.Draw(im)
     for l in PAGE["lines"]:
-        (x0, y0), _, (x1, y1), _ = l["boundary"]
+        if not l.get("boundary"): continue
+        xs, ys = [p[0] for p in l["boundary"]], [p[1] for p in l["boundary"]]
+        x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
         x = x1
         while x > x0 + 40:
             w = 40 + (x * 7) % 90
