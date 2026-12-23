@@ -1,5 +1,6 @@
 // Sorting the manuscripts list (the owner, 23.12.2026): last update (the default), added newest
-// and oldest, name, most and least proofread. The choice is kept on the device (a cookie) and the
+// and oldest, name, most and least proofread, most lines left to proofread; a search by name and a
+// filter by state, which are not kept. The order is kept on the device (a cookie) and the
 // server draws that order on the next visit; the look (cards, rows, list) stays as chosen. At 390,
 // 1100 and 1440, with no sideways scrolling, and a screenshot of each width when SHOTS is set.
 //   node scripts/e2e/sort.test.mjs
@@ -21,6 +22,7 @@ const WANT = {
   "name": ["bas", "demo", "cal", "scr"],
   "done-most": ["cal", "demo", "bas", "scr"],
   "done-least": ["demo", "cal", "bas", "scr"],
+  "left-most": ["demo", "cal", "bas", "scr"],
 };
 
 for (const [width, height] of [[390, 844], [1100, 820], [1440, 900]]) {
@@ -46,6 +48,36 @@ for (const [width, height] of [[390, 844], [1100, 820], [1440, 900]]) {
     const got = await order();
     check(same(got, want), `${width}: ${v} -> ${got}`);
   }
+  // The state filter and the search by name (the owner, 23.12.2026). The sort is now left-most.
+  const state = page.getByRole("combobox", { name: "סינון לפי מצב" });
+  const search = page.getByRole("searchbox", { name: "חיפוש כתב יד לפי שם" });
+  const count = () => page.locator("#mslist-count").innerText();
+  check(await state.locator('option[value="progress"]').innerText() === "בהגהה (1)", `${width}: each state says how many it has`);
+  await state.selectOption("progress");
+  check(same(await order(), ["demo"]), `${width}: in progress -> ${await order()}`);
+  check((await count()).includes("1") && (await count()).includes("מתוך"), `${width}: the count says 1 of 4 (${await count()})`);
+  await state.selectOption("done");
+  check(same(await order(), ["cal"]), `${width}: proofread -> ${await order()}`);
+  await state.selectOption("unread");
+  const none = page.getByText("אין כתב יד שמתאים");
+  check(await none.isVisible() && !(await page.locator("#mslist").isVisible()), `${width}: no manuscript in that state says so`);
+  await page.getByRole("button", { name: "הצגת כל כתבי היד" }).click();
+  check(await state.inputValue() === "all" && (await order()).length === 4, `${width}: "show all" brings all four back`);
+  await search.fill("כתב");
+  check(same(await order(), ["demo", "scr"]), `${width}: search "כתב" -> ${await order()}`);
+  await search.fill("מְכוּיָל");
+  check(same(await order(), ["cal"]), `${width}: search with vowel points finds the name -> ${await order()}`);
+  await state.selectOption("progress");
+  check(await none.isVisible(), `${width}: search and state together can leave none`);
+  await state.selectOption("all");
+  await search.fill("zzz");
+  check(await none.isVisible(), `${width}: a search that finds nothing says so`);
+  await page.getByRole("button", { name: "ניקוי החיפוש" }).click();
+  check(await search.inputValue() === "" && (await order()).length === 4, `${width}: the clear button empties the search`);
+  check(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)), `${width}: no sideways scrolling with the search bar`);
+  await search.fill("כתב");
+  await state.selectOption("progress");
+
   // Kept: the server draws the chosen order on the next visit, before any script runs.
   await select.selectOption("name");
   await page.locator('button[aria-label="שורות בלי תמונה"]').click();
@@ -56,6 +88,7 @@ for (const [width, height] of [[390, 844], [1100, 820], [1440, 900]]) {
   await page.locator("#mslist").waitFor();
   check(await select.inputValue() === "name" && same(await order(), WANT.name), `${width}: after reload still by name`);
   check(await page.locator("#mslist").getAttribute("data-view") === "list", `${width}: the look stayed "list"`);
+  check(await search.inputValue() === "" && await state.inputValue() === "all", `${width}: the search and the state are not kept`);
   await select.selectOption("done-most");
   await page.waitForTimeout(150);
   check(await page.locator("#mslist").getAttribute("data-view") === "list", `${width}: sorting kept the look`);

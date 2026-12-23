@@ -10,7 +10,7 @@ import { TopBar } from "@/components/TopBar";
 import { ManuscriptMenu } from "@/components/ManuscriptMenu";
 import { MsList, type MsItem } from "@/components/MsList";
 import { MS_VIEW_COOKIE, type MsView } from "@/lib/msview";
-import { MS_SORT_COOKIE, asSort } from "@/lib/mssort";
+import { MS_SORT_COOKIE, asSort, type MsState } from "@/lib/mssort";
 import { cookies } from "next/headers";
 import { thumbUrl } from "@/lib/api";
 import { engineJson } from "@/lib/engine-server";
@@ -35,11 +35,11 @@ function createdOf(r: Row): string | null {
   return m ? `${m[1]}-${m[2]}-${m[3]}T00:00:00+00:00` : null;
 }
 
-function stateOf(p: Progress | null): { text: string; cls: string } | null {
+function stateOf(p: Progress | null): { key: MsState; text: string; cls: string } | null {
   if (!p) return null;
-  if (p.recognized === 0) return { text: "לא זוהה", cls: "chip border-dashed" };
-  if (p.lines > 0 && p.approved === p.lines) return { text: "הוגה", cls: "chip chip-ok font-semibold" };
-  return p.approved > 0 ? { text: "בהגהה", cls: "chip border-transparent bg-accent-tint text-ink" } : { text: "טרם הוגה", cls: "chip" };
+  if (p.recognized === 0) return { key: "unread", text: "לא זוהה", cls: "chip border-dashed" };
+  if (p.lines > 0 && p.approved === p.lines) return { key: "done", text: "הוגה", cls: "chip chip-ok font-semibold" };
+  return p.approved > 0 ? { key: "progress", text: "בהגהה", cls: "chip border-transparent bg-accent-tint text-ink" } : { key: "none", text: "טרם הוגה", cls: "chip" };
 }
 
 /** Which model reads the manuscript: its own calibrated one, else the script type's, else the general one, else the base. */
@@ -101,7 +101,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
           const st = stateOf(p);
           const share = p && p.lines ? Math.round((100 * p.approved) / p.lines) : 0;
           return { slug: r.slug,
-            keys: { name: r.name ?? r.slug, created: createdOf(r), updated: r.updated_at ?? createdOf(r), share: p && p.lines ? p.approved / p.lines : null },
+            keys: { name: r.name ?? r.slug, slug: r.slug, created: createdOf(r), updated: r.updated_at ?? createdOf(r),
+                    share: p && p.lines ? p.approved / p.lines : null, left: p && p.lines ? p.lines - p.approved : null, state: st?.key ?? null },
             card: (
               <>
                 <div className="mscard-scan" aria-hidden="true">
