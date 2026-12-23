@@ -42,8 +42,18 @@ export async function engineFetch(path: string, init: RequestInit = {}, user?: s
   return fetch(`${engineBase()}${path}`, { ...init, headers, cache: "no-store" });
 }
 
+/** The longest a screen waits for the engine before it says so (a request that was never answered
+ *  kept the home page waiting for minutes, 22.12.2026). */
+export const SCREEN_WAIT_MS = 60_000;
+
 export async function engineJson<T>(path: string, user?: string): Promise<T> {
-  const r = await engineFetch(path, {}, user);
+  let r: Response;
+  try {
+    r = await engineFetch(path, { signal: AbortSignal.timeout(SCREEN_WAIT_MS) }, user);
+  } catch (e) {
+    if ((e as Error).name === "TimeoutError") throw new Error("המנוע לא ענה תוך דקה");
+    throw e;
+  }
   if (!r.ok) throw new Error(`המנוע החזיר ${r.status} עבור ${path}`);
   return (await r.json()) as T;
 }

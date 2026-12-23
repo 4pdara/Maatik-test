@@ -9,7 +9,7 @@ import { DoubtRun } from "@/components/DoubtRun";
 import { PageGrid } from "@/components/PageGrid";
 import { currentUser } from "@/lib/auth-server";
 import { canRunCostly } from "@/lib/roles";
-import { engineFetch, engineJson } from "@/lib/engine-server";
+import { SCREEN_WAIT_MS, engineFetch, engineJson } from "@/lib/engine-server";
 import type { Manuscript, Models, PageSummary } from "@/lib/types";
 import type { ImportReport } from "@/components/TranscriptionImport";
 import { calibratedName } from "@/lib/modelName";
@@ -17,7 +17,7 @@ import { calibratedName } from "@/lib/modelName";
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
 
 async function optional<T>(path: string): Promise<T | null> {
-  try { const r = await engineFetch(path, {}); return r.ok ? ((await r.json()) as T) : null; } catch { return null; }
+  try { const r = await engineFetch(path, { signal: AbortSignal.timeout(SCREEN_WAIT_MS) }); return r.ok ? ((await r.json()) as T) : null; } catch { return null; }
 }
 
 export const dynamic = "force-dynamic";

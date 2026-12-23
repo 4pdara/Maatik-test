@@ -1,6 +1,7 @@
 """Fake engine for the editor tests (web/scripts/e2e) and screenshots: one manuscript ("demo"),
-synthetic pages, saves kept in memory. No real manuscript. Serves 127.0.0.1:8765."""
-import io, json, re, sys
+synthetic pages, saves kept in memory. No real manuscript. Serves 127.0.0.1:8765 (or MOCK_PORT)."""
+import io, json, os, re, sys, time
+from time import sleep
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[3] / "engine"))
 from maatik_engine import invites as inv_mod, users as usr
@@ -140,6 +141,7 @@ def image():
             d.rectangle([x - w, y0 + min(25, (y1 - y0) // 4), x, max(y0 + min(25, (y1 - y0) // 4), y1 - min(10, (y1 - y0) // 4))], fill=(70, 55, 40)); x -= w + 22
     b = io.BytesIO(); im.save(b, "JPEG"); return b.getvalue()
 IMG = image()
+SLOW, ASKED = [0.0], []
 class H(BaseHTTPRequestHandler):
     def send(self, code, body, ctype="application/json"):
         if not isinstance(body, bytes): body = json.dumps(body, ensure_ascii=False).encode()
@@ -150,6 +152,12 @@ class H(BaseHTTPRequestHandler):
         return self.headers.get("X-Maatik-User")
     def do_GET(self):
         p = self.path.split("?")[0]
+        # For loading.test.mjs: /mock/slow/<seconds> makes the lists slow; /mock/asked says what was asked since.
+        if p.startswith("/mock/slow/"):
+            SLOW[0] = float(p.rsplit("/", 1)[1]); ASKED.clear(); return self.send(200, {})
+        if p == "/mock/asked": return self.send(200, ASKED)
+        ASKED.append(self.path)
+        if SLOW[0] and re.match(r"^/v1/(manuscripts(/demo(/pages)?)?|stats)$", p): sleep(SLOW[0])
         if p == "/v1/users": return self.send(200, [usr.public(u) for u in USERS.values()])
         m = re.match(r"^/v1/users/([a-z0-9._-]+)$", p)
         if m: return self.send(200, usr.public(USERS[m.group(1)])) if m.group(1) in USERS else self.send(404, {"detail": "no"})
@@ -169,7 +177,8 @@ class H(BaseHTTPRequestHandler):
             out["manuscripts"] = [{"slug": "demo", "name": MS["name"], "script_type": MS["script_type"], "training_permission": "owner"}]
             return self.send(200, out)
         if p.endswith("/error-report"): return self.send(404, {"detail": "no report yet"})
-        if p == "/v1/manuscripts": return self.send(200, [dict(MS, pages=1, approved=1, lines=4, reads_with="general:v2"),
+        if p == "/v1/manuscripts": return self.send(200, [dict(MS, pages=1, approved=1, lines=4, reads_with="general:v2",
+                 progress={"first": 1, "lines": 4 * len(PAGES), "approved": 1, "recognized": len(PAGES), "off_pages": [1, 3] if os.environ.get("MOCK_SUSPECT") == "off" else []}),
             {"slug": "cal", "name": "מכויל", "active_model": "v1", "reads_with": "general:v2", "pages": 3},
             {"slug": "scr", "name": "סוג כתב", "active_model": None, "reads_with": "script-moroccan:v1", "pages": 2},
             {"slug": "bas", "name": "בסיס", "active_model": None, "reads_with": "base:ppocrv6-small", "pages": 1}])
@@ -394,4 +403,4 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"name": MS["name"], "script_type": MS.get("script_type"), "training_permission": MS.get("training_permission", "none")})
         if "lines" in body: PAGE.update(body); PAGE["revision"] += 1
         return self.send(200, PAGE)
-ThreadingHTTPServer(("127.0.0.1", 8765), H).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("MOCK_PORT", 8765))), H).serve_forever()

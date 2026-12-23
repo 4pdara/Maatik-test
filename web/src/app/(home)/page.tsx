@@ -9,35 +9,23 @@ import { ManuscriptMenu } from "@/components/ManuscriptMenu";
 import { MsViewSwitch } from "@/components/MsViewSwitch";
 import { MS_VIEW_COOKIE, type MsView } from "@/lib/msview";
 import { cookies } from "next/headers";
-import type { PageSummary } from "@/lib/types";
 import { thumbUrl } from "@/lib/api";
-import { engineFetch, engineJson } from "@/lib/engine-server";
+import { engineJson } from "@/lib/engine-server";
 import { currentUser } from "@/lib/auth-server";
 import { canTrain } from "@/lib/roles";
 import { BASE_NAME, calibratedName, layerName } from "@/lib/modelName";
 
 export const dynamic = "force-dynamic";
 
-interface Row { slug: string; name: string | null; active_model: string | null; reads_with?: string; pages: number; numbering?: number }
+/** What a card shows besides the name: the first page (its scan), and the lines approved.
+ *  Comes with the list, in one request (engine: list_manuscripts with progress). Null while the
+ *  engine is still summing up the manuscript's pages (right after an update). */
+interface Progress { first: number | null; lines: number; approved: number; recognized: number; off_pages: number[] }
+interface Row { slug: string; name: string | null; active_model: string | null; reads_with?: string; pages: number; numbering?: number; progress?: Progress | null }
 
-/** What a card shows besides the name: the first page (its scan), and the lines approved. */
-interface Progress { first: number | null; lines: number; approved: number; recognized: number; offPages: number[] }
-async function progress(slug: string): Promise<Progress | null> {
-  try {
-    const r = await engineFetch(`/v1/manuscripts/${slug}/pages`);
-    if (!r.ok) return null;
-    const pages = (await r.json()) as PageSummary[];
-    return {
-      first: pages.length ? Math.min(...pages.map((p) => p.page)) : null,
-      lines: pages.reduce((a, p) => a + p.lines, 0), approved: pages.reduce((a, p) => a + p.approved, 0),
-      recognized: pages.filter((p) => p.recognized).length,
-      // Pages where the split of the transcription has slipped (several lines with another line's text).
-      offPages: pages.filter((p) => p.placement?.off).map((p) => p.page),
-    };
-  } catch { return null; }
-}
-function stateOf(p: Progress | null): { text: string; cls: string } {
-  if (!p || p.recognized === 0) return { text: "לא זוהה", cls: "chip border-dashed" };
+function stateOf(p: Progress | null): { text: string; cls: string } | null {
+  if (!p) return null;
+  if (p.recognized === 0) return { text: "לא זוהה", cls: "chip border-dashed" };
   if (p.lines > 0 && p.approved === p.lines) return { text: "הוגה", cls: "chip chip-ok font-semibold" };
   return p.approved > 0 ? { text: "בהגהה", cls: "chip border-transparent bg-accent-tint text-ink" } : { text: "טרם הוגה", cls: "chip" };
 }
@@ -59,12 +47,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
   let rows: Row[] = [];
   let error: string | null = null;
   try {
-    rows = (await engineJson<Row[]>("/v1/manuscripts")).filter((r) => !r.slug.startsWith("synthetic-"));
+    rows = (await engineJson<Row[]>("/v1/manuscripts?progress=true")).filter((r) => !r.slug.startsWith("synthetic-"));
   } catch (e) {
     error = (e as Error).message;
   }
-  // One small request per manuscript, all at once (the engine answers in about 0.1 s each).
-  const prog = await Promise.all(rows.map((r) => progress(r.slug)));
   return (
     <>
       {/* On a phone the screen's actions are under ⋮ (DESIGN.md); each opens its form here. */}
@@ -102,8 +88,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
           </div>
         )}
         <ul className="mscards" id="mslist" data-view={view}>
-          {rows.map((r, i) => {
-            const p = prog[i];
+          {rows.map((r) => {
+            const p = r.progress ?? null;
             const st = stateOf(p);
             const share = p && p.lines ? Math.round((100 * p.approved) / p.lines) : 0;
             return (
@@ -117,14 +103,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
                 <div className="mscard-body">
                   <div className="mscard-head">
                     {/* The whole card opens the manuscript; the ⋮ sits above that link. */}
-                    <Link href={`/m/${r.slug}`} className="mscard-link font-text font-medium text-ink no-underline">{r.name ?? r.slug}</Link>
+                    <Link href={`/m/${r.slug}`} prefetch={false} className="mscard-link font-text font-medium text-ink no-underline">{r.name ?? r.slug}</Link>
                     <ManuscriptMenu slug={r.slug} name={r.name ?? r.slug} pages={r.pages} canSetPermission={canTrain(user.role)} />
                   </div>
                   <span className="mscard-meta eyebrow num">{r.pages === 1 ? "עמוד אחד" : `${r.pages} עמודים`} · {modelLabel(r)}</span>
-                  {p && p.offPages.length > 0 && (
-                    <Link href={`/m/${r.slug}`} className="mscard-alert relative z-[1] text-[15px] font-medium text-danger no-underline"
+                  {p && p.off_pages.length > 0 && (
+                    <Link href={`/m/${r.slug}`} prefetch={false} className="mscard-alert relative z-[1] text-[15px] font-medium text-danger no-underline"
                           title="בעמודים האלה כמה שורות קיבלו טקסט של שורה אחרת: השיבוץ של התעתוק כנראה זז">
-                      שיבוץ התעתוק חשוד {p.offPages.length === 1 ? `בעמוד ${p.offPages[0]}` : `ב-${p.offPages.length} עמודים`}
+                      שיבוץ התעתוק חשוד {p.off_pages.length === 1 ? `בעמוד ${p.off_pages[0]}` : `ב-${p.off_pages.length} עמודים`}
                     </Link>
                   )}
                   {p && p.lines > 0 && (
@@ -132,7 +118,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
                   )}
                   <span className="mscard-foot text-[15px] text-muted">
                     <span className="num">{p && p.lines > 0 ? `${p.approved} / ${p.lines} שורות` : ""}</span>
-                    <span className={st.cls}>{st.text}</span>
+                    {st && <span className={st.cls}>{st.text}</span>}
                   </span>
                 </div>
               </li>

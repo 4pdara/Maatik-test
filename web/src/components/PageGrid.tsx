@@ -174,7 +174,7 @@ export function PageGrid({ slug, pages, numbering = 0 }: { slug: string; pages: 
       {off.length > 0 && (
         <div className="alert alert-danger mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1" role="status">
           <b className="text-danger">שיבוץ התעתוק חשוד {off.length === 1 ? "בעמוד" : "בעמודים"}{" "}
-            {off.map((p, i) => <span key={p.page}>{i > 0 && ", "}<Link href={`/m/${slug}/p/${p.page}`} className="num text-danger">{p.page}</Link></span>)}
+            {off.map((p, i) => <span key={p.page}>{i > 0 && ", "}<Link href={`/m/${slug}/p/${p.page}`} prefetch={false} className="num text-danger">{p.page}</Link></span>)}
           </b>
           <span className="text-muted">
             בכל אחד מהם כמה שורות קיבלו טקסט שרחוק מאוד ממה שהמודל קרא בהן, כנראה טקסט של שורה אחרת.
@@ -206,7 +206,7 @@ export function PageGrid({ slug, pages, numbering = 0 }: { slug: string; pages: 
                 <img src={thumbUrl(slug, p.page, numbering)} alt="" loading="lazy" className="h-full w-full object-cover" />
               </span>
               <span className="grid min-w-0">
-                {p.recognized ? <Link href={href} className="font-text text-[19px] font-medium text-ink no-underline hover:underline">עמוד <span className="num">{p.page}</span></Link>
+                {p.recognized ? <Link href={href} prefetch={false} className="font-text text-[19px] font-medium text-ink no-underline hover:underline">עמוד <span className="num">{p.page}</span></Link>
                               : <span className="font-text text-[19px] font-medium text-muted">עמוד <span className="num">{p.page}</span></span>}
                 {p.label && <bdi className="eyebrow truncate text-[13px]">{p.label}</bdi>}
               </span>
@@ -231,7 +231,7 @@ export function PageGrid({ slug, pages, numbering = 0 }: { slug: string; pages: 
                             title={`ייצוא עמוד ${p.page} בלבד`} aria-label={`ייצוא עמוד ${p.page}`}>
                       <Download size={16} strokeWidth={1.5} />
                     </button>
-                    <Link href={href} className="link">{st === "done" ? "פתח" : "הגה"}</Link>
+                    <Link href={href} prefetch={false} className="link">{st === "done" ? "פתח" : "הגה"}</Link>
                   </>
                 )}
               </span>

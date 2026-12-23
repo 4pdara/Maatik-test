@@ -365,6 +365,11 @@ body {
   .sug-ai > svg { flex: none; }
   .sug-ai:hover:not(:disabled) { border-style: solid; border-color: var(--accent); }
   .sug-key { min-height: 0; padding: 0 5px; font-size: 12px; line-height: 18px; cursor: default; }
+  /* ---------- a screen on its way (ScreenLoading) ---------- */
+  .loadline { position: sticky; top: 0; z-index: 21; height: 3px; margin-block-end: -3px; overflow: hidden; background: var(--line); }
+  .loadline::after { content: ""; display: block; height: 100%; width: 30%; background: var(--accent); animation: loadline 1.2s ease-in-out infinite alternate; }
+  @keyframes loadline { from { margin-inline-start: 0; } to { margin-inline-start: 70%; } }
+  @media (prefers-reduced-motion: reduce) { .loadline::after { width: 100%; animation: none; } }
   /* ---------- manuscripts list: cards with the first page's scan ---------- */
   .mscards { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
   .mscard { position: relative; display: grid; grid-template-rows: auto 1fr; background: var(--surface); border: 1px solid var(--line); }
