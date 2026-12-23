@@ -1,5 +1,5 @@
 // Browser-side calls to the engine, through the local pass-through (/api/engine/...).
-import type { Page, Training, Models } from "./types";
+import type { Manuscript, Page, PageSummary, Training, Models } from "./types";
 
 export class EngineError extends Error {
   constructor(public status: number, message: string, public detail?: unknown) {
@@ -31,6 +31,9 @@ export const thumbUrl = (slug: string, page: number, numbering = 0) =>
   `/api/engine/v1/manuscripts/${slug}/pages/${page}/thumb${numbering ? `?v=${numbering}` : ""}`;
 
 export const getPage = (slug: string, page: number) => call<Page>(`v1/manuscripts/${slug}/pages/${page}`);
+
+export const getPages = (slug: string) => call<PageSummary[]>(`v1/manuscripts/${slug}/pages`);
+export const getManuscript = (slug: string) => call<Manuscript>(`v1/manuscripts/${slug}`);
 
 export const savePage = (slug: string, page: number, body: Page) =>
   call<{ revision: number; known_words?: string[] }>(`v1/manuscripts/${slug}/pages/${page}`, {

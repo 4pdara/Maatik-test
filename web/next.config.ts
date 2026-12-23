@@ -6,6 +6,9 @@ const config: NextConfig = {
   poweredByHeader: false,
   // A self-contained server (node .next/standalone/server.js) for the deployed site on Modal.
   output: "standalone",
+  // How long the browser keeps a screen that was brought ahead (AheadLink.tsx): proofreading one page
+  // takes longer than the default 5 minutes. Each such screen asks for fresh data when shown.
+  experimental: { staleTimes: { static: 3600 } },
 };
 
 export default config;

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AheadLink } from "./AheadLink";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Download, RefreshCw, Trash2, X } from "lucide-react";
@@ -206,7 +207,7 @@ export function PageGrid({ slug, pages, numbering = 0 }: { slug: string; pages: 
                 <img src={thumbUrl(slug, p.page, numbering)} alt="" loading="lazy" className="h-full w-full object-cover" />
               </span>
               <span className="grid min-w-0">
-                {p.recognized ? <Link href={href} prefetch={false} className="font-text text-[19px] font-medium text-ink no-underline hover:underline">עמוד <span className="num">{p.page}</span></Link>
+                {p.recognized ? <AheadLink href={href} className="font-text text-[19px] font-medium text-ink no-underline hover:underline">עמוד <span className="num">{p.page}</span></AheadLink>
                               : <span className="font-text text-[19px] font-medium text-muted">עמוד <span className="num">{p.page}</span></span>}
                 {p.label && <bdi className="eyebrow truncate text-[13px]">{p.label}</bdi>}
               </span>
@@ -231,7 +232,7 @@ export function PageGrid({ slug, pages, numbering = 0 }: { slug: string; pages: 
                             title={`ייצוא עמוד ${p.page} בלבד`} aria-label={`ייצוא עמוד ${p.page}`}>
                       <Download size={16} strokeWidth={1.5} />
                     </button>
-                    <Link href={href} prefetch={false} className="link">{st === "done" ? "פתח" : "הגה"}</Link>
+                    <AheadLink href={href} className="link">{st === "done" ? "פתח" : "הגה"}</AheadLink>
                   </>
                 )}
               </span>

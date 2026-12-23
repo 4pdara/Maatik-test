@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ListChecks, ScanLine, ScanSearch, Sparkles, Check, CheckCheck, ClipboardPaste, Eraser, PenLine, ChevronLeft, ChevronRight, CircleHelp, Combine, Crop, ListOrdered, CircleDashed, Download, Eye, FileText, Keyboard, Plus, Scissors, Search, SkipBack, Strikethrough, Trash2, ZoomIn, ZoomOut, Undo2 } from "lucide-react";
 import { PAGE_OFF_LINES, PAGE_OFF_SHARE, suspectPlacement } from "@/lib/placement";
-import { addToDictionary, cutAndReadLines, decideReview, EngineError, getPage, getReview, imageUrl, markTranscription, newLineId, pastePageTranscription, readSideways, realignPage, recognizePage, rereadLineBox, savePage, waitForJob, type AssistantAction, type Review } from "@/lib/api";
+import { addToDictionary, cutAndReadLines, decideReview, EngineError, getManuscript, getPage, getPages, getReview, imageUrl, markTranscription, newLineId, pastePageTranscription, readSideways, realignPage, recognizePage, rereadLineBox, savePage, waitForJob, type AssistantAction, type Review } from "@/lib/api";
+import { bringPage, forgetPage, keepPage, keptPage } from "@/lib/page-ahead";
+import { broughtBefore, useAhead } from "./AheadLink";
 import { afterTheirLine, hasTwoColumns, gutterX, isTwoColumns, pagesOfScan, addArea, clampPoint, columnGaps, columnOrder, inColumnOrder, movedBaselineEnd, removeArea, slantedFrame, columnKinds, drawnLine, lineBox, mergedGeometry, readingPair, splitGeometry, splitText, windowGroups } from "@/lib/geometry";
 import { alignScanToRow, useScrollSync } from "@/lib/scroll-sync";
 import type { Line, Manuscript, Page, PageSummary, Point, Region, TextMarkKind } from "@/lib/types";
@@ -40,10 +42,16 @@ type Mode = "strip" | "side";
 const OUTSIDE_TEXT: Region[] = ["heading", "folio", "catchword", "decoration"];
 const sortLines = (ls: Line[]) => [...ls].sort((a, b) => a.order - b.order).map((l, i) => ({ ...l, order: i }));
 
-export function Editor({ slug, pageNo, manuscript, pages, user }: {
+/** Whether an editor was opened in this tab before: the first one comes straight from the server,
+ *  a later one may have been brought ahead a few minutes ago. */
+let openedBefore = false;
+
+export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   slug: string; pageNo: number; manuscript: Manuscript; pages: PageSummary[]; user?: BarUser | null;
 }) {
   const [page, setPage] = useState<Page | null>(null);
+  // The manuscript's pages (what is approved, for the strip of pages): as sent, then as they are now.
+  const [pages, setPages] = useState(pagesAsSent);
   // The words of the dictionary seen on this page (and those added here): never marked.
   const [known, setKnown] = useState<Set<string>>(() => new Set());
   // The AI review of this page (its last check): the corrections still offered are marked in
@@ -172,34 +180,53 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
 
   useEffect(() => {
     let cancelled = false;
+    const which = { slug, page: pageNo, numbering: manuscript.numbering };
+    const show = (p: Page) => {
+      p = { ...p, lines: sortLines(p.lines) };
+      let restored = false;
+      try {
+        const raw = localStorage.getItem(draftKey);
+        if (raw) {
+          const d = JSON.parse(raw) as { revision: number; lines: Line[] };
+          if (d.revision === p.revision) { p.lines = d.lines; restored = true; dirty.current = true; }
+          else localStorage.removeItem(draftKey);
+        }
+      } catch { /* no storage */ }
+      pageRef.current = p;
+      setPage(p);
+      setKnown(new Set(p.known_words ?? []));
+      const asked = new URLSearchParams(location.search).get("line");
+      const first = p.lines.find((l) => l.id === asked)
+        ?? p.lines.find((l) => l.status !== "approved" && !OUTSIDE_TEXT.includes(l.region))
+        ?? p.lines.find((l) => l.status !== "approved") ?? p.lines[0];
+      setActiveId(first?.id ?? null);
+      if (restored) { toast.show("שוחזרו שינויים שלא נשמרו בפעם הקודמת. שומר אותם עכשיו."); scheduleSave(0); }
+    };
+    // A page brought ahead or left a moment ago is shown at once, and asked for again. Not when
+    // there are unsaved changes in the browser: those are matched to the page as the engine has it.
+    let early: Page | null = null;
+    try { if (!localStorage.getItem(draftKey)) early = keptPage(which); } catch { /* no storage */ }
+    if (early) show(early);
     (async () => {
       try {
         const p = await getPage(slug, pageNo);
         if (cancelled) return;
-        p.lines = sortLines(p.lines);
-        let restored = false;
-        try {
-          const raw = localStorage.getItem(draftKey);
-          if (raw) {
-            const d = JSON.parse(raw) as { revision: number; lines: Line[] };
-            if (d.revision === p.revision) { p.lines = d.lines; restored = true; dirty.current = true; }
-            else localStorage.removeItem(draftKey);
-          }
-        } catch { /* no storage */ }
-        pageRef.current = p;
-        setPage(p);
-        setKnown(new Set(p.known_words ?? []));
-        const asked = new URLSearchParams(location.search).get("line");
-        const first = p.lines.find((l) => l.id === asked)
-          ?? p.lines.find((l) => l.status !== "approved" && !OUTSIDE_TEXT.includes(l.region))
-          ?? p.lines.find((l) => l.status !== "approved") ?? p.lines[0];
-        setActiveId(first?.id ?? null);
-        if (restored) { toast.show("שוחזרו שינויים שלא נשמרו בפעם הקודמת. שומר אותם עכשיו."); scheduleSave(0); }
+        if (!early) { show(p); return; }
+        // Changed elsewhere since: shown, unless the person already works on the page (then the
+        // save says so, as for any page changed in two places).
+        if (p.revision !== pageRef.current?.revision && !dirty.current && !inFlight.current && !holdSave.current
+            && pageRef.current?.revision === early.revision) show(p);
+        else if (p.revision === pageRef.current?.revision) setKnown((k) => new Set([...k, ...(p.known_words ?? [])]));
       } catch (e) {
-        if (!cancelled) setLoadError((e as Error).message);
+        if (!cancelled && !early) setLoadError((e as Error).message);
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      // Kept for coming back, only as it was saved.
+      if (pageRef.current && !dirty.current && !inFlight.current) keepPage(which, pageRef.current);
+      else forgetPage(which);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, pageNo]);
 
@@ -1331,16 +1358,32 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
 
   const scanImg = useLoadedImage(scanSrc);
   // What can wait asks the engine only once the scan is here (22.12.2026): the kept guess of the
-  // writer, and the next page's scan, so moving on does not wait for it (the browser keeps scans).
+  // writer; the manuscript's pages again, when this screen was brought ahead; and the pages beside
+  // this one (screen, text, the next one's scan), so that moving to them does not wait.
   const scanHere = scanImg !== null;
+  const ahead = useAhead();
   useEffect(() => {
     if (!scanHere) return;
-    const t = setTimeout(() => {
-      const saving = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
-      if (nextPage && view === "original" && !saving) new Image().src = imageUrl(slug, nextPage, manuscript.numbering);
+    let alive = true;
+    const t = setTimeout(async () => {
       if (!pageWriters[String(pageNo)] && !manuscript.writer && !guessW) void askGuess(false);
-    }, 600);
-    return () => clearTimeout(t);
+      const saving = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+      for (const n of saving ? [] : [nextPage, prevPage]) {
+        if (n === null || !alive) continue;
+        ahead(`/m/${slug}/p/${n}`);
+        await bringPage({ slug, page: n, numbering: manuscript.numbering });
+      }
+      if (nextPage && view === "original" && !saving && alive) new Image().src = imageUrl(slug, nextPage, manuscript.numbering);
+      if (alive && !saving) ahead(`/m/${slug}`);
+      if (alive && (openedBefore || broughtBefore(`/m/${slug}/p/${pageNo}`, 0))) {
+        try {
+          const [ms, list] = await Promise.all([getManuscript(slug), getPages(slug)]);
+          if (alive) { setPages(list.filter((p) => p.recognized)); setPageWriters(ms.page_writers ?? {}); setSpanMarks(ms.transcription_marks ?? {}); }
+        } catch { /* as sent */ }
+      }
+      openedBefore = true;
+    }, 300);
+    return () => { alive = false; clearTimeout(t); };
   }, [scanHere, pageNo]); // eslint-disable-line react-hooks/exhaustive-deps
   // "The page and the scan" opens as the whole page beside the whole scan (what its name says).
   // "Line facing line" is a choice beside it, remembered. A new key, so the old default (line

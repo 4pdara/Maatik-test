@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { AheadLink } from "../AheadLink";
 import { useEffect, useRef, useState } from "react";
 import { CheckCheck, ChevronDown, ClipboardPaste, ListOrdered, Eye, SkipBack } from "lucide-react";
 import type { Line, PageSummary } from "@/lib/types";
@@ -28,7 +28,7 @@ export function PageStrip({ slug, pages, current, live }: {
           : state === "בהגהה" ? "h-2.5 border border-[var(--approved)] bg-[linear-gradient(to_left,var(--approved)_50%,transparent_50%)]"
           : "h-2.5 border border-line-strong";
         return (
-          <Link key={p.page} href={`/m/${slug}/p/${p.page}`} prefetch={false} className={`block min-w-[3px] flex-1 rounded-[1px] ${cls}`}
+          <AheadLink key={p.page} href={`/m/${slug}/p/${p.page}`} className={`block min-w-[3px] flex-1 rounded-[1px] ${cls}`}
                 aria-label={`עמוד ${p.page}: ${state}`} aria-current={p.page === current ? "page" : undefined} title={`עמוד ${p.page}: ${state}${p.test ? " · עמוד בדיקה" : ""}`} />
         );
       })}

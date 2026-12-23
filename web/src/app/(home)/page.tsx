@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AheadLink } from "@/components/AheadLink";
 import { FreshOnReturn } from "@/components/FreshOnReturn";
 import { SignInAgain } from "@/components/SignInAgain";
 import { NewManuscript } from "@/components/NewManuscript";
@@ -103,7 +104,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
                 <div className="mscard-body">
                   <div className="mscard-head">
                     {/* The whole card opens the manuscript; the ⋮ sits above that link. */}
-                    <Link href={`/m/${r.slug}`} prefetch={false} className="mscard-link font-text font-medium text-ink no-underline">{r.name ?? r.slug}</Link>
+                    <AheadLink href={`/m/${r.slug}`} className="mscard-link font-text font-medium text-ink no-underline">{r.name ?? r.slug}</AheadLink>
                     <ManuscriptMenu slug={r.slug} name={r.name ?? r.slug} pages={r.pages} canSetPermission={canTrain(user.role)} />
                   </div>
                   <span className="mscard-meta eyebrow num">{r.pages === 1 ? "עמוד אחד" : `${r.pages} עמודים`} · {modelLabel(r)}</span>
