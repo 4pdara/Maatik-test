@@ -1,0 +1,31 @@
+name: marks-census
+
+# Which pages of the test site show marks in the editor (.github/scripts/marks_census.py). Read only, numbers only.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4
+      - name: Only the test environment
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - name: Pages with marks
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: python .github/scripts/marks_census.py
+
