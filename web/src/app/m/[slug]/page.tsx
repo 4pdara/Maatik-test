@@ -29,6 +29,7 @@ export default async function ManuscriptPage({ params }: { params: Promise<{ slu
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug)) notFound();
   const user = await currentUser();
   if (!user) return <SignInAgain />;
+  const asked = Date.now();
   // All asked together: each round to the engine crosses the ocean (22.12.2026).
   const rest = Promise.all([
     optional<ImportReport>(`/v1/manuscripts/${slug}/transcription`),
@@ -70,7 +71,7 @@ export default async function ManuscriptPage({ params }: { params: Promise<{ slu
                 <a className="btn" href={`/m/${slug}/learning`}>מה ה-AI למד על כתב היד</a>
                 {canRunCostly(user.role) && <DoubtRun slug={slug} pages={pages.filter((p) => p.recognized).length} />}
               </>} />
-      <FreshOnReturn id={`ms:${slug}`} next={[...(next ? [`/m/${slug}/p/${next.page}`] : []), "/"]} />
+      <FreshOnReturn id={`ms:${slug}`} at={asked} next={[...(next ? [`/m/${slug}/p/${next.page}`] : []), "/"]} />
       <main className="gutter grid gap-6 py-8 phone:py-5">
         <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
           <div className="grid gap-1">

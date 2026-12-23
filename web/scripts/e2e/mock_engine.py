@@ -172,6 +172,7 @@ class H(BaseHTTPRequestHandler):
         m = re.match(r"^/v1/users/([a-z0-9._-]+)$", p)
         if m: return self.send(200, usr.public(USERS[m.group(1)])) if m.group(1) in USERS else self.send(404, {"detail": "no"})
         if p == "/v1/invites": return self.send(200, [inv_mod.public(i) for i in INVITES][::-1])
+        if p == "/v1/dictionary": return self.send(200, {"words": [], "sources": {}, "approved": {"words": [], "removed": []}})
         if p == "/v1/stats":
             out = act.summarize(EVENTS, [])
             seen = {x["user"] for x in out["users"]}

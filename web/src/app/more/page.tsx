@@ -1,5 +1,5 @@
-import Link from "next/link";
 import { BookOpen, ChevronLeft, Cpu, FlaskConical, LogOut, UserRound, Users } from "lucide-react";
+import { AheadLink } from "@/components/AheadLink";
 import { SignInAgain } from "@/components/SignInAgain";
 import { TopBar } from "@/components/TopBar";
 import { currentUser } from "@/lib/auth-server";
@@ -14,10 +14,10 @@ export default async function More() {
   const user = await currentUser();
   if (!user) return <SignInAgain />;
   const row = (href: string, icon: React.ReactNode, label: string, sub: string) => (
-    <Link href={href} className="mrow">
+    <AheadLink href={href} className="mrow">
       {icon}<span className="min-w-0 flex-1"><b className="block font-medium">{label}</b><small className="block text-[15px] text-muted">{sub}</small></span>
       <ChevronLeft size={20} strokeWidth={1.5} className="text-muted" aria-hidden="true" />
-    </Link>
+    </AheadLink>
   );
   return (
     <>

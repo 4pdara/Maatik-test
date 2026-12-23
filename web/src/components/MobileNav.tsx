@@ -27,8 +27,10 @@ function BringTabs() {
   useEffect(() => {
     if (HIDDEN.some((re) => re.test(path)) || document.querySelector("[data-no-nav]")) return;
     const hrefs = ["/", "/more", "/stats", "/quick"].filter((h) => h === "/" || h !== path);
-    let stop = bringSoon(hrefs, ahead, 1000);
-    const again = () => { stop(); stop = bringSoon(hrefs, ahead, 1000); };
+    // And the screens under "more", from there: only those this person has.
+    if (path === "/more") hrefs.push(...[...document.querySelectorAll("a.mrow")].map((a) => a.getAttribute("href")!));
+    let stop = bringSoon(hrefs, ahead, 200);
+    const again = () => { stop(); stop = bringSoon(hrefs, ahead, 200); };
     addEventListener(FRESHENED, again);
     return () => { stop(); removeEventListener(FRESHENED, again); };
   }, [path]); // eslint-disable-line react-hooks/exhaustive-deps

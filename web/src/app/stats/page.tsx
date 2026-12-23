@@ -38,6 +38,7 @@ export default async function Stats({ searchParams }: { searchParams: Promise<{ 
   const user = await currentUser();
   if (!user) return <SignInAgain />;
   const days = PERIODS.includes(Number((await searchParams).days) as 7) ? Number((await searchParams).days) : 30;
+  const asked = Date.now();
   let data: { users: UserStats[] } | null = null;
   let error: string | null = null;
   // The owner's assistant (Claude): only the owner uses it, so only the owner sees its cost.
@@ -53,7 +54,7 @@ export default async function Stats({ searchParams }: { searchParams: Promise<{ 
   return (
     <>
       <TopBar user={user} />
-      <FreshOnReturn id={`stats:${days}`} at={Date.now()} goodFor={60_000} />
+      <FreshOnReturn id={`stats:${days}`} at={asked} />
       <main className="gutter py-8 phone:py-5">
         <div className="mb-6 flex flex-wrap items-baseline gap-x-6 gap-y-2">
           <h1 className="title m-0">סטטיסטיקה</h1>

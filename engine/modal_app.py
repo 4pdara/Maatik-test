@@ -17,7 +17,7 @@ import json
 import re
 import shutil
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import modal
@@ -25,6 +25,7 @@ import modal
 from maatik_engine import BASE_MODELS, DEFAULT_MODEL
 from maatik_engine.test_environment import check_deploy_environment
 from maatik_engine.page_index import PageIndex
+from maatik_engine.train_lines import TrainLines
 
 # Maatik-test: refuse to deploy or run anywhere but the separate Modal environment.
 check_deploy_environment()
@@ -2532,6 +2533,18 @@ def api():
         except Exception as e:  # noqa: BLE001
             return {"status": "failed", "error": str(e)[:2000]}
 
+    def still_running(t: dict | None) -> bool:
+        """Is the job of a training.json running? Modal stops a function after 24 hours at most, so
+        an older one is over, and Modal is not asked about every training there ever was."""
+        if not t:
+            return False
+        try:
+            if datetime.now(timezone.utc) - datetime.fromisoformat(t["started_at"]) > timedelta(hours=25):
+                return False
+        except (KeyError, TypeError, ValueError):
+            pass  # no time was kept: ask
+        return job_state(t["job_id"])["status"] == "running"
+
     @web.get("/v1/manuscripts/{slug}")
     def get_manuscript(slug: str):
         check_slug(slug)
@@ -2635,6 +2648,12 @@ def api():
         log(request, "recognize_all", slug=slug, pages=len(pages), commit=True)
         return {"pages": pages, "jobs": jobs}
 
+    def approved_to_train(slug: str, m: dict) -> int:
+        """_approved_train_lines, from the pages' summaries instead of every page (the caller saves
+        the index)."""
+        test = set((m.get("split") or {}).get("test", []))
+        return sum(p["approved_text"] for n, p in page_index.pages(slug, _page_dir(slug)).items() if n not in test)
+
     @web.get("/v1/manuscripts/{slug}/training")
     def training(slug: str):
         """State of "improve the model": the running or last job, its epochs so far,
@@ -2646,10 +2665,9 @@ def api():
         versions = [_read_json(v / "metrics.json") for v in (d / "models").glob("v*")]
         versions = [v for v in versions if v]
         last = max(versions, key=lambda v: int(v["version"][1:]), default=None)
-        test = set((_read_json(d / "manuscript.json", {}).get("split") or {}).get("test", []))
-        summaries = page_index.pages(slug, _page_dir(slug))
+        approved = approved_to_train(slug, _read_json(d / "manuscript.json", {}))
         save_page_index()
-        out = {"approved_train_lines": sum(p["approved_text"] for n, p in summaries.items() if n not in test),
+        out = {"approved_train_lines": approved,
                "last_trained_lines": last["train_lines"] if last else 0,
                "last_version": last["version"] if last else None,
                "job": None}
@@ -3468,10 +3486,21 @@ def api():
 
     # The pages' summaries for the lists, ready to read (maatik_engine/page_index.py).
     page_index = PageIndex(DATA / "cache" / "page-index.json")
+    # What a shared model would learn from each page (maatik_engine/train_lines.py).
+    train_lines = TrainLines(DATA / "cache" / "train-lines.json", page_index)
 
     def save_page_index(slugs: set[str] | None = None) -> None:
-        if page_index.save(slugs):
+        if page_index.save(slugs) | train_lines.save():
             volume.commit()
+
+    def lines_to_learn(mss: dict[str, dict], slugs: list[str], seconds: float | None = None) -> dict[str, int]:
+        """Lines per manuscript, as shared.collect(skip_test_pages=True) finds them. With `seconds`,
+        what is not counted by then is counted at the next call (a little more until then)."""
+        deadline = time.monotonic() + seconds if seconds is not None else None
+        out = {s: train_lines.count(s, _page_dir(s), set((mss[s].get("split") or {}).get("test", [])), deadline)
+               for s in slugs}
+        save_page_index()
+        return {s: n for s, n in out.items() if n}
 
     @web.get("/v1/manuscripts")
     def list_manuscripts(progress: bool = False):
@@ -3912,9 +3941,9 @@ def api():
         fresh()
         mss = all_manuscripts()
         out = shared.summary(SHARED, mss)
+        lines = lines_to_learn(mss, sorted({s for layer in out["layers"] for s in layer["eligible"]}), seconds=3)
         for layer in out["layers"]:
-            lines = sum(len(tp["lines"]) for *_, tp, _ in shared.collect(DATA / "manuscripts", layer["eligible"], skip_test_pages=True))
-            layer["estimate_all"] = shared.estimate(lines, 6)
+            layer["estimate_all"] = shared.estimate(sum(lines[s] for s in layer["eligible"] if s in lines), 6)
             t = _read_json(SHARED / layer["layer"] / "training.json")
             layer["job"] = dict(t, **job_state(t["job_id"])) if t else None
             if layer["job"] and layer["job"].get("status") == "done":
@@ -3952,12 +3981,12 @@ def api():
         if not (1 <= epochs <= 30):
             raise HTTPException(status_code=400, detail="epochs 1..30")
         hold = [h for h in holdout.split(",") if h]
-        el = shared.eligible(all_manuscripts(), layer)
+        mss = all_manuscripts()
+        el = shared.eligible(mss, layer)
         problem = shared.check_plan(el, hold)
         if problem:
             raise HTTPException(status_code=422, detail=problem)
-        lines = sum(len(tp["lines"]) for *_, tp, _ in shared.collect(DATA / "manuscripts", [s for s in el if s not in hold],
-                                                                   skip_test_pages=True))
+        lines = sum(lines_to_learn(mss, [s for s in el if s not in hold]).values())
         est = shared.estimate(lines, epochs)
         if est["usd"] > 2 and approved_usd < est["usd"]:
             raise HTTPException(status_code=409, detail={"message": f"ההרצה צפויה לעלות כ-{est['usd']}$. צריך לאשר את העלות.",
@@ -4007,12 +4036,18 @@ def api():
         since its last training, start its own "improve the model". With dry_run (the default)
         only says which ones and what it would cost. Admin only (it spends credit); over $2 in
         all it needs confirm_over_2 (CLAUDE.md rule 2)."""
-        from maatik_engine import shared
-
         try:
             body = await request.json()
         except Exception:  # noqa: BLE001 - an empty body is a dry run
             body = {}
+        # Not in the event loop: it reads files and asks Modal, and every other request would wait.
+        from starlette.concurrency import run_in_threadpool
+
+        return await run_in_threadpool(_calibrate_all, body, request)
+
+    def _calibrate_all(body: dict, request: Request) -> dict:
+        from maatik_engine import shared
+
         dry = body.get("dry_run", True) is not False
         if load_users().get(actor(request) or "", {}).get("role") != "admin":
             raise HTTPException(status_code=403, detail="רק מנהל יכול להפעיל אימון לכל כתבי היד")
@@ -4025,10 +4060,10 @@ def api():
             m = _read_json(mf, {})
             versions = [v for v in (_read_json(x / "metrics.json") for x in (d / "models").glob("v*")) if v]
             last = max(versions, key=lambda v: int(v["version"][1:]), default=None)
-            approved = _approved_train_lines(d.name)
+            approved = approved_to_train(d.name, m)
             last_lines = last["train_lines"] if last else 0
             t = _read_json(d / "training.json")
-            running = bool(t) and job_state(t["job_id"])["status"] == "running"
+            running = still_running(t)
             new = approved - last_lines
             why = ("running" if running else "few_lines" if approved < CALIBRATE_ALL_MIN_LINES
                    else "few_new" if new < CALIBRATE_ALL_MIN_NEW else None)
@@ -4037,6 +4072,7 @@ def api():
                          "last_trained_lines": last_lines, "last_version": last["version"] if last else None,
                          "new_lines": new, "will_train": why is None, "why_not": why,
                          "estimated_usd": est["usd"], "estimated_seconds": est["seconds"]})
+        save_page_index()
         chosen = [r for r in rows if r["will_train"]]
         total = round(sum(r["estimated_usd"] for r in chosen), 2)
         out = {"manuscripts": rows, "chosen": len(chosen), "estimated_usd": total,

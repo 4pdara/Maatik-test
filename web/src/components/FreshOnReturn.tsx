@@ -1,51 +1,48 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { usePathname, useRouter } from "next/navigation";
-import { bringSoon, broughtBefore, useAhead, useNudge } from "./AheadLink";
+import { useRouter } from "next/navigation";
+import { stillGood } from "@/lib/changes";
+import { bringSoon, useAhead, useNudge } from "./AheadLink";
 
 /** Said when a screen has its present copy: a refresh made the router forget what was brought ahead. */
 export const FRESHENED = "maatik-freshened";
 
-// Pages already shown in this tab. The first showing comes straight from the server; any
-// later one may be a copy the router kept from before (the browser's Back button, or the
-// app's back gesture), so it is fetched again.
-const shown = new Set<string>();
+// The first screen of the tab: only it can be a copy kept from an earlier visit.
+let first = true;
 
 /** Lists that change elsewhere (a new manuscript, pages approved in the editor) must not come
- *  back stale when the person returns to them: the kept copy is shown at once and fetched again.
- *  So is a copy that was brought ahead more than a moment ago.
+ *  back stale when the person returns to them: the kept copy is shown at once and fetched again,
+ *  if something was changed since it was made, or it is not that new (lib/changes.ts).
  *  `next`: the screens most likely opened from here, brought ahead once this one is fresh (asking
  *  for a fresh copy makes the router forget what it kept). */
-export function FreshOnReturn({ id, next = [], at, keptNote, goodFor }: {
+export function FreshOnReturn({ id, next = [], at, keptNote, goodFor = 60_000 }: {
   id: string; next?: string[];
-  /** When the server made this screen, and what to say when it is a copy kept from an earlier visit
-   *  (lib/kept-home.ts), until the present one comes. */
-  at?: number; keptNote?: string;
-  /** With `at`: a screen that needs no fresh copy until it is this old (ms). */
+  /** When the server began to make this screen (undefined: it failed, and another try will do). */
+  at?: number;
+  /** What to say when it is a copy kept from an earlier visit (lib/kept-home.ts), until the present one comes. */
+  keptNote?: string;
   goodFor?: number;
 }) {
   const router = useRouter();
   const ahead = useAhead();
-  const path = usePathname();
   const [refreshing, start] = useTransition();
   useNudge(refreshing);
   const [kept, setKept] = useState(false);
   useEffect(() => {
-    const old = !shown.size && at !== undefined && Date.now() - at > 20_000;
+    const good = () => at !== undefined && stillGood(at, goodFor);
     // Said only if the present list is not here soon: no flicker when the server is awake.
-    const say = old && keptNote ? setTimeout(() => setKept(true), 1200) : undefined;
-    const again = goodFor !== undefined && at !== undefined ? Date.now() - at > goodFor : old || shown.has(id) || broughtBefore(path, 3000);
-    if (again) start(() => router.refresh());
-    shown.add(id);
-    const onShow = (e: PageTransitionEvent) => { if (e.persisted) router.refresh(); };
+    const say = first && !good() && keptNote ? setTimeout(() => setKept(true), 1200) : undefined;
+    if (!good() && !(first && at === undefined)) start(() => router.refresh());
+    first = false;
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted && !good()) router.refresh(); };
     addEventListener("pageshow", onShow);
     return () => { clearTimeout(say); removeEventListener("pageshow", onShow); };
   }, [id, router]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!refreshing) dispatchEvent(new Event(FRESHENED)); }, [refreshing]);
   const list = next.join(" ");
   useEffect(() => {
-    if (list) return bringSoon(list.split(" "), ahead, refreshing ? 2500 : 800);
+    if (list) return bringSoon(list.split(" "), ahead, refreshing ? 2500 : 200);
   }, [refreshing, list]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!kept || !refreshing || !keptNote) return null;
   return (

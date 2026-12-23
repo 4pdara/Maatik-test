@@ -46,6 +46,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
   if (!user) return <SignInAgain />;
   const saved = (await cookies()).get(MS_VIEW_COOKIE)?.value;
   const view: MsView = saved === "rows" || saved === "list" ? saved : "cards";
+  const asked = Date.now();
   let rows: Row[] = [];
   let error: string | null = null;
   try {
@@ -61,7 +62,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
         {canTrain(user.role) && <Link href="/?train=1" className="btn">שפר את כל המודלים</Link>}
         <Link href="/quick" className="btn">תעתוק מהיר</Link>
       </>} />
-      <FreshOnReturn id="home" at={error ? undefined : Date.now()} keptNote="זו הרשימה מהפעם הקודמת. היא מתעדכנת עכשיו." />
+      <FreshOnReturn id="home" at={error ? undefined : asked} keptNote="זו הרשימה מהפעם הקודמת. היא מתעדכנת עכשיו." />
       <KeepHome />
       <main className="gutter max-w-[1180px] py-8 phone:py-5">
         <ContinueCard />

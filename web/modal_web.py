@@ -65,7 +65,7 @@ app = modal.App("maatik-test-web", image=image)
 
 def _wake_engine(engine_url: str) -> None:
     try:
-        urllib.request.urlopen(f"{engine_url.rstrip("/")}/v1/health", timeout=30).close()
+        urllib.request.urlopen(f"{engine_url.rstrip('/')}/v1/health", timeout=30).close()
     except Exception:  # noqa: BLE001 - "unauthorized" is an answer too: it is awake
         pass
 

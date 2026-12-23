@@ -5,6 +5,9 @@ is not installed."""
 
 import io
 import json
+import os
+import re
+import sys
 
 import pytest
 
@@ -246,6 +249,90 @@ def test_training_counts_approved_lines_with_text(client):
 
     slug = _seed(client)
     assert client.get(f"/v1/manuscripts/{slug}/training").json()["approved_train_lines"] == 1 == m._approved_train_lines(slug)
+
+
+def test_models_screen_counts_as_training_does_and_reads_a_page_once(client, monkeypatch):
+    import modal_app as m
+    from maatik_engine import shared, train_lines
+
+    slug = _seed(client)
+    mf, pf = m._ms_dir(slug) / "manuscript.json", m._page_dir(slug) / "0001.json"
+    mf.write_text(json.dumps({**json.loads(mf.read_text(encoding="utf-8")), "training_permission": "owner"}), encoding="utf-8")
+    page = json.loads(pf.read_text(encoding="utf-8"))
+    for l in page["lines"]:
+        l.update(text="ועל כל ישראל", status="approved")
+    page["lines"][0]["text"] = "[...]"  # approved, but nothing in it to learn from
+    pf.write_text(json.dumps(page, ensure_ascii=False), encoding="utf-8")
+    os.utime(pf, (1_700_000_000, 1_700_000_000))
+
+    def exact():
+        return shared.lines_by_manuscript(shared.collect(m.DATA / "manuscripts", [slug], skip_test_pages=True)).get(slug, 0)
+
+    read = []
+    real = train_lines.training_page
+    monkeypatch.setattr(train_lines, "training_page", lambda p: read.append(1) or real(p))
+
+    def shown():
+        r = client.get("/v1/shared-models")
+        assert r.status_code == 200, r.text
+        return next(l for l in r.json()["layers"] if l["layer"] == "general")["estimate_all"]
+
+    assert shown() == shared.estimate(exact(), 6)
+    assert shown() == shared.estimate(exact(), 6) and len(read) == 1  # the second time: ready
+    page["lines"][1]["status"] = "pending"
+    pf.write_text(json.dumps(page, ensure_ascii=False), encoding="utf-8")
+    os.utime(pf, (1_700_000_100, 1_700_000_100))
+    assert shown() == shared.estimate(exact(), 6) and len(read) == 2  # changed: read again
+    # A test page is never counted.
+    mf.write_text(json.dumps({**json.loads(mf.read_text(encoding="utf-8")), "split": {"test": [1], "train": []}}), encoding="utf-8")
+    assert shown() == shared.estimate(0, 6) == shared.estimate(exact(), 6)
+
+
+OPENED: list[str] | None = None  # the files opened while a request is looked at
+
+
+def _note_open(event, args):
+    if OPENED is not None and event == "open":
+        OPENED.append(str(args[0]))
+
+
+sys.addaudithook(_note_open)
+
+
+def test_no_screen_reads_the_pages_again_at_every_visit(client):
+    """The API answers one request at a time, so a screen that reads the library's pages holds
+    everyone for half a minute (the models screen, 23.12.2026). What is counted from pages comes
+    from an index (page_index.py, train_lines.py). A new request of a screen belongs in this list."""
+    import modal_app as m
+
+    global OPENED
+    slug = _seed(client)
+    mf, d = m._ms_dir(slug) / "manuscript.json", m._page_dir(slug)
+    mf.write_text(json.dumps({**json.loads(mf.read_text(encoding="utf-8")), "training_permission": "owner"}), encoding="utf-8")
+    page = json.loads((d / "0001.json").read_text(encoding="utf-8"))
+    page["lines"][0].update(text="ועל כל ישראל", status="approved")
+    for n in range(1, 13):
+        (d / f"{n:04d}.jpg").write_bytes((d / "0001.jpg").read_bytes())
+        f = d / f"{n:04d}.json"
+        f.write_text(json.dumps({**page, "page": n}, ensure_ascii=False), encoding="utf-8")
+        os.utime(f, (1_700_000_000 + n, 1_700_000_000 + n))
+    who = {"x-maatik-user": "owner"}
+    u = f"/v1/manuscripts/{slug}"
+    screens = ["/v1/manuscripts?progress=true", "/v1/manuscripts", "/v1/shared-models", "/v1/stats?days=30",
+               "/v1/assistant/usage?days=30", "/v1/users", "/v1/users/owner", "/v1/invites", "/v1/dictionary",
+               u, f"{u}/pages", f"{u}/training", f"{u}/models", f"{u}/doubt/estimate"]
+    asks = [(p, lambda p=p: client.get(p, headers=who)) for p in screens]
+    asks.append(("improve all the models", lambda: client.post("/v1/calibrate-all", json={"dry_run": True}, headers=who)))
+    for what, ask in asks:
+        first = ask()
+        assert first.status_code == 200, (what, first.text)
+        OPENED = []
+        again = ask()
+        read, OPENED = [f for f in OPENED if re.search(r"/pages/[0-9]{4}\.json$", f)], None
+        assert again.status_code == 200 and again.json() == first.json(), what
+        assert not read, (what, len(read))
+    row = next(r for r in client.post("/v1/calibrate-all", json={}, headers=who).json()["manuscripts"] if r["slug"] == slug)
+    assert row["approved_train_lines"] == m._approved_train_lines(slug) == 12
 
 
 def test_save_page_and_conflict(client):

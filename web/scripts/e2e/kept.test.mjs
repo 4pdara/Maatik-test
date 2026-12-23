@@ -37,11 +37,11 @@ async function run(width, height, label) {
   await page.goto(`${BASE}/`);
   check(await until(true), `${label}: the list is kept for the next time`);
 
-  // The next entry, 30 seconds later by the clock, with the servers asleep.
+  // The next entry, five minutes later by the clock, with the servers asleep.
   const entry = async () => {
     await page.close();
     page = await open();
-    await page.addInitScript(() => { const now = Date.now.bind(Date); Date.now = () => now() + 30_000; });
+    await page.addInitScript(() => { const now = Date.now.bind(Date); Date.now = () => now() + 300_000; });
     const t = Date.now();
     await page.goto(`${BASE}/`, { waitUntil: "commit" });
     await page.locator("#mslist").waitFor();
