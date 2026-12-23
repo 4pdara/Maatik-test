@@ -5,11 +5,33 @@ import type { Line, Page, Word } from "@/lib/types";
 import { UNSURE_BELOW } from "@/lib/types";
 import { cleanMarks, markTitle } from "@/lib/textmarks";
 
-/** "ai": a correction the AI check offers, not decided yet. "aidoubt": one it offers only as a
- *  doubt (the AI was unsure, or a code gate held it back), not decided yet: amber, like the
- *  engine's doubts (the owner, 22.12.2026). */
-export type Level = "high" | "check" | "ai" | "aidoubt";
-export const isAiLevel = (l: Level | string) => l === "ai" || l === "aidoubt";
+/** Who marked a word, and how sure (the owner, 22-23.12.2026: every source highlighted, each in
+ *  its own shape, with a hover saying who marked it and why):
+ *  "high", "check": the engine's own doubt (a solid line under the word, red or amber);
+ *  "ai": a correction the AI check offers, not decided yet (a dashed line, the accent colour);
+ *  "aidoubt": one the AI itself is unsure of (a dashed amber line on amber);
+ *  "code": a doubt of a code check: the AI's correction a code gate held back (it touches a
+ *  number, the engine's image fit says no, ...) or the code's own offer (abbreviation marks):
+ *  a double amber line, no fill. */
+export type Level = "high" | "check" | "ai" | "aidoubt" | "code";
+export const isAiLevel = (l: Level | string) => l === "ai" || l === "aidoubt" || l === "code";
+/** Why a code gate held a correction back as a doubt (engine/maatik_engine/fix_gates.py, learning.py, abbrev.py). */
+export const GATE_LABEL: Record<string, string> = {
+  ai_doubt: "ה-AI עצמו לא בטוח",
+  big_change: "משנה יותר מחצי האותיות",
+  number: "נוגע במספר או במראה מקום",
+  dictionary: "מחליף מילה שכבר אושרה בכתב היד במילה שלא",
+  kind_off: "סוג תיקון שנדחה הרבה בכתב היד הזה",
+  engine_sure: "המנוע בטוח במילה",
+  engine_score: "המנוע מוצא שהתיקון לא מתאים לתמונה",
+  ambiguous: "המילה מופיעה בשורה יותר מפעם אחת",
+  abbreviation: "סימן ראשי תיבות שונה ממה שבשאר כתב היד",
+};
+/** The code's own offers (not the AI's): their gate names the check that made them. */
+export const CODE_OFFERS = new Set(["abbreviation"]);
+/** The level of an AI check item not decided yet. */
+export const levelOf = (s: Pick<AiSuggestion, "doubt" | "gate">): Level =>
+  !s.doubt ? "ai" : !s.gate || s.gate === "ai_doubt" ? "aidoubt" : "code";
 /** A correction the AI review of the page offers on a line (engine/maatik_engine/review.py),
  *  not taken or turned down yet: `from` as the line reads, `to` as the AI sees it in the scan.
  *  doubt: offered only as a doubt (gate: why). */
@@ -19,7 +41,7 @@ export interface AiSuggestion {
 }
 /** A correction of the AI check that went into the line (taken by a person): what it replaced
  *  and why, for the soft highlight and its hover (the owner, 22.12.2026). */
-export interface AiApplied { from: string; to: string; why: string; kind_label: string }
+export interface AiApplied { from: string; to: string; why: string; kind_label: string; gate?: string }
 /** The engine's doubt marks for a page (per line, one entry per word the engine read), the
  *  words in the dictionary, which are never marked (as their dictionary form, see formOf), the
  *  AI review's offered corrections, per line id, and its corrections that were taken. */
@@ -53,7 +75,13 @@ export interface Mark {
 }
 
 /** A part of a line that a correction of the AI check changed (taken by a person). */
-export interface AppliedMark { start: number; end: number; text: string; from: string; to: string; why: string; kind_label: string }
+export interface AppliedMark {
+  start: number; end: number; text: string; from: string; to: string; why: string; kind_label: string;
+  /** "code": the code's own offer (abbreviation marks) went in; "ai": the AI's. */
+  source: "ai" | "code";
+  /** Where it was on the scan: the engine's words it replaced, or null. */
+  box: Word["box"];
+}
 
 /** Where `words` stand in `text` as whole words, [start, end), the first time not inside one of
  *  `taken` (same rule as the engine's review._find); null when they are not there. */
@@ -100,8 +128,10 @@ export function spanBox(l: Line, start: number, end: number): Word["box"] {
  *  the engine (pages recognised before doubt marks existed), the engine's low confidence is
  *  used, as before. */
 export function wordMarks(l: Line, doubt: DoubtMap): Mark[] {
-  if (l.status === "approved" || l.region === "decoration") return [];
-  const out: Mark[] = l.source === "engine" ? dictionaryMarks(l, doubt) : [];
+  if (l.region === "decoration") return [];
+  // An approved line keeps no doubt of the engine (a person read it), but the AI check reads
+  // approved lines too, and what it still offers there is shown (the owner, 13.12.2026).
+  const out: Mark[] = l.source === "engine" && l.status !== "approved" ? dictionaryMarks(l, doubt) : [];
   // The AI review's corrections still offered on this line, on the words as they read now (the
   // owner, 15.12.2026: the AI marks the words read wrong in the model's own reading, also those
   // the dictionary does not mark). Where one falls on a word the dictionary marked, it takes
@@ -117,7 +147,7 @@ export function wordMarks(l: Line, doubt: DoubtMap): Mark[] {
     // The dictionary's readings of the same word stay with it (the suggestions list shows both
     // together, the AI's in its own colour: Moti Ovadia, 15.12.2026).
     const alt = [...new Set(out.filter((m) => m.start < span[1] && span[0] < m.end).flatMap((m) => m.alt))].filter((a) => a !== s.to);
-    ai.push({ text: l.text.slice(span[0], span[1]), level: s.doubt ? "aidoubt" : "ai", start: span[0], end: span[1], box: spanBox(l, span[0], span[1]), alt, joined: false, ai: s });
+    ai.push({ text: l.text.slice(span[0], span[1]), level: levelOf(s), start: span[0], end: span[1], box: spanBox(l, span[0], span[1]), alt, joined: false, ai: s });
   }
   return [...out.filter((m) => !ai.some((a) => m.start < a.end && a.start < m.end)), ...ai].sort((a, b) => a.start - b.start);
 }
@@ -139,15 +169,37 @@ export function appliedMarks(l: Line, doubt: DoubtMap): AppliedMark[] {
     if (!span) continue;
     taken.push(span);
     const r = known.find((k) => k.from === f.from && (k.to === f.to || plainOf(k.to) === to));
+    const gate = f.gate ?? r?.gate;
     out.push({ start: span[0], end: span[1], text: l.text.slice(span[0], span[1]), from: f.from, to: f.to,
-               why: f.why || r?.why || "", kind_label: r?.kind_label ?? "" });
+               why: f.why || r?.why || "", kind_label: r?.kind_label ?? "",
+               source: gate && CODE_OFFERS.has(gate) ? "code" : "ai", box: engineBox(l, f.from) });
   }
   return out.sort((a, b) => a.start - b.start);
 }
 
-/** What the hover of a word the AI check changed says: what was there and why. */
-export const appliedTitle = (m: Pick<AppliedMark, "from" | "why" | "kind_label">) =>
-  `בדיקת AI שינתה. היה: "${m.from}"` + (m.kind_label ? ` · ${m.kind_label}` : "") + (m.why ? ` · ${m.why}` : "");
+/** Where the engine's words `words` stood on the scan (the words a correction replaced): the box
+ *  around the first run of the engine's words that reads them, or null. */
+export function engineBox(l: Line, words: string): Word["box"] {
+  const ws = l.words.filter((w) => w.text.trim());
+  const want = words.split(/\s+/).filter(Boolean);
+  if (!want.length) return null;
+  for (let i = 0; i + want.length <= ws.length; i++) {
+    if (!want.every((t, j) => ws[i + j].text.trim() === t)) continue;
+    const bs = ws.slice(i, i + want.length).map((w) => w.box).filter((b): b is [number, number, number, number] => !!b);
+    if (!bs.length) return null;
+    const x0 = Math.min(...bs.map((b) => b[0])), y0 = Math.min(...bs.map((b) => b[1]));
+    const x1 = Math.max(...bs.map((b) => b[0] + b[2])), y1 = Math.max(...bs.map((b) => b[1] + b[3]));
+    return [x0, y0, x1 - x0, y1 - y0];
+  }
+  return null;
+}
+
+/** Who changed it, in a few words. */
+export const appliedLabel = (m: Pick<AppliedMark, "source">) => m.source === "code" ? "בדיקת קוד שינתה" : "ה-AI שינה";
+/** What the hover of a word the AI check changed says: who, what was there and why. */
+export const appliedTitle = (m: Pick<AppliedMark, "from" | "why" | "kind_label" | "source">) =>
+  `${appliedLabel(m)}. היה: "${m.from}"` + (m.kind_label ? ` · ${m.kind_label}` : "") + (m.why ? ` · ${m.why}` : "");
+export const appliedClass = (m: Pick<AppliedMark, "source">) => m.source === "code" ? "code-applied" : "ai-applied";
 
 function dictionaryMarks(l: Line, doubt: DoubtMap): Mark[] {
   const marks = doubt?.marks?.[l.id];
@@ -189,15 +241,62 @@ export function matchWords(engine: string[], now: string[]): (number | null)[] {
   return out;
 }
 
-/** What a mark says: the AI review reads otherwise, probably wrong, worth a look, or two words read as one. */
-export const markLabel = (m: Pick<Mark, "level" | "joined">) =>
-  m.level === "aidoubt" ? "ספק של בדיקת AI" : m.level === "ai" ? "בדיקת AI" : m.joined ? "אולי חסר רווח" : m.level === "high" ? "כנראה שגוי" : "כדאי לבדוק";
+/** What a mark says, with who marked it: the AI offers another reading or is unsure, a code
+ *  check held the AI back or offers its own, or the engine is unsure (probably wrong, worth a
+ *  look, or two words read as one). */
+export const markLabel = (m: Pick<Mark, "level" | "joined"> & { ai?: Pick<AiSuggestion, "gate"> }) =>
+  m.level === "code" ? (m.ai?.gate && CODE_OFFERS.has(m.ai.gate) ? "ספק של בדיקת קוד" : "בדיקת קוד עצרה את ה-AI")
+  : m.level === "aidoubt" ? "ספק של ה-AI" : m.level === "ai" ? "הצעה של ה-AI"
+  : m.joined ? "המנוע: אולי חסר רווח" : m.level === "high" ? "המנוע: כנראה שגוי" : "המנוע: כדאי לבדוק";
+/** The hover of a marked word: who marked it, what they read there and why. */
+export function markHover(m: Pick<Mark, "level" | "joined" | "alt" | "ai">): string {
+  const s = m.ai;
+  if (!s) return markLabel(m) + (m.alt.length ? ` · אולי: ${m.alt.slice(0, 3).join(", ")}` : "");
+  const to = `"${plainOf(s.to)}"`;
+  const why = s.why ? ` · ${s.why}` : "";
+  if (m.level === "code") {
+    const gate = GATE_LABEL[s.gate ?? ""] ?? s.gate ?? "";
+    return s.gate && CODE_OFFERS.has(s.gate) ? `ספק של בדיקת קוד: אולי ${to} · ${gate}`
+      : `בדיקת קוד עצרה הצעה של ה-AI: ${to} · ${gate}${why}`;
+  }
+  return m.level === "aidoubt" ? `ספק של ה-AI: אולי ${to}${why}` : `הצעה של ה-AI: ${to}${why}`;
+}
 
 /** The class of a marked word in text, and behind the text field. */
 export const markClass = (level: Level) =>
-  level === "aidoubt" ? "doubt-aiq" : level === "ai" ? "doubt-ai" : level === "high" ? "doubt-high" : "doubt-word";
+  level === "code" ? "doubt-code" : level === "aidoubt" ? "doubt-aiq" : level === "ai" ? "doubt-ai" : level === "high" ? "doubt-high" : "doubt-word";
 export const fieldMarkClass = (level: Level) =>
-  level === "aidoubt" ? "fmark fmark-aiq" : level === "ai" ? "fmark fmark-ai" : level === "high" ? "fmark fmark-high" : "fmark";
+  level === "code" ? "fmark fmark-code" : level === "aidoubt" ? "fmark fmark-aiq" : level === "ai" ? "fmark fmark-ai" : level === "high" ? "fmark fmark-high" : "fmark";
+/** The class of the line under a word on the scan, per level, and for a change that went in. */
+export const scanClass = (level: Level | "applied" | "codeapplied") =>
+  level === "applied" ? "wbox-applied" : level === "codeapplied" ? "wbox-codeapplied" : level === "code" ? "wbox-code"
+  : level === "aidoubt" ? "wbox-aiq" : level === "ai" ? "wbox-ai" : level === "high" ? "wbox-high" : "wbox";
+/** Every mark of a line on the scan: the doubts and offers (wordMarks), and where the changes that
+ *  went in were (the engine's words they replaced), not under a doubt mark. */
+export function scanMarks(l: Line, doubt: DoubtMap): { box: [number, number, number, number]; level: Level | "applied" | "codeapplied" }[] {
+  const ms = wordMarks(l, doubt).filter((m) => m.box).map((m) => ({ box: m.box!, level: m.level as Level | "applied" | "codeapplied" }));
+  const ap = appliedMarks(l, doubt).filter((a) => a.box)
+    .map((a) => ({ box: a.box!, level: (a.source === "code" ? "codeapplied" : "applied") as "applied" | "codeapplied" }))
+    .filter((a) => !ms.some((m) => m.box[0] < a.box[0] + a.box[2] && a.box[0] < m.box[0] + m.box[2]));
+  return [...ms, ...ap];
+}
+
+/** The key to the marks of a line (or a page): each kind that is there, with who marked it. */
+export function MarkKey({ levels, applied, className = "" }: { levels: Set<string>; applied: Set<string>; className?: string }) {
+  const k = (cls: string, label: string) => (
+    <span key={cls} className="inline-flex items-center gap-1.5"><span className={`${cls} font-text text-[15px] text-ink`}>מילה</span>{label}</span>);
+  const items = [
+    levels.has("ai") && k("doubt-ai", "הצעה של ה-AI"),
+    levels.has("aidoubt") && k("doubt-aiq", "ספק של ה-AI"),
+    levels.has("code") && k("doubt-code", "ספק של בדיקת קוד"),
+    applied.has("ai") && k("ai-applied", "ה-AI שינה"),
+    applied.has("code") && k("code-applied", "בדיקת קוד שינתה"),
+    levels.has("high") && k("doubt-high", "המנוע: כנראה שגוי"),
+    levels.has("check") && k("doubt-word", "המנוע: כדאי לבדוק"),
+  ].filter(Boolean);
+  if (!items.length) return null;
+  return <div className={`flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted ${className}`} aria-label="מקרא הסימונים">{items}</div>;
+}
 
 /** The dictionary's marks only: the words the dictionary and the engine are unsure of. */
 export const dictionaryOnly = (marks: Mark[]) => marks.filter((m) => !isAiLevel(m.level));
@@ -209,9 +308,9 @@ export function firstDoubtSpan(l: Line, doubt: DoubtMap): [number, number] | nul
   return m ? [m.start, m.end] : null;
 }
 
-/** The line text with the marked words: red for "probably wrong", amber for "worth a look" and
- *  for the AI check's doubts, the AI check's offers dashed, and a soft highlight on what the AI
- *  check changed (its hover says what was there and why). Words nobody touched stay plain. */
+/** The line text with the marked words, each source in its own shape (see Level), and a highlight
+ *  on what the AI check or a code check changed. Every hover says who marked it and why. Words
+ *  nobody touched stay plain. */
 export function MarkedText({ line }: { line: Line }) {
   const doubt = useContext(DoubtContext);
   const marks = wordMarks(line, doubt);
@@ -233,8 +332,8 @@ export function MarkedText({ line }: { line: Line }) {
     const ap = applied.find((m) => m.start <= a && b <= m.end);
     const t = tm.find((m) => m.start < m.end && m.start <= a && b <= m.end);
     let node: React.ReactNode = text;
-    if (d) node = <span className={markClass(d.level)} title={d.ai ? `${markLabel(d)}: ${d.ai.to}${d.ai.why ? ` · ${d.ai.why}` : ""}` : markLabel(d)}>{node}</span>;
-    else if (ap) node = <span className="ai-applied" title={appliedTitle(ap)}>{node}</span>;
+    if (d) node = <span className={markClass(d.level)} title={markHover(d)}>{node}</span>;
+    else if (ap) node = <span className={appliedClass(ap)} title={appliedTitle(ap)}>{node}</span>;
     if (t) node = <span className={`tmark-text tmark-${t.kind}`} title={markTitle(t)}>{node}</span>;
     out.push(<span key={`s${i}`}>{node}</span>);
   }

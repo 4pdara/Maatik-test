@@ -4,7 +4,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import type { Line } from "@/lib/types";
 import { lineBox } from "@/lib/geometry";
-import { DoubtContext, wordMarks } from "./doubt";
+import { DoubtContext, scanMarks } from "./doubt";
 
 /** A scan on the screen: a picture of it, and the size of the scan itself, which is what the lines'
  *  places are measured in. The picture may be a lighter copy, smaller than the scan. */
@@ -134,7 +134,7 @@ export function LineCrop({ img, line, maxHeight, minHeight = 0, marks = true, la
     setCssW(Math.round(segW * scale));
     const g = c.getContext("2d")!;
     const css = getComputedStyle(c);
-    const ms: { box: [number, number, number, number] | null; level: string }[] = marks ? wordMarks(line, doubt).filter((m) => m.box) : [];
+    const ms: { box: [number, number, number, number] | null; level: string }[] = marks ? scanMarks(line, doubt) : [];
     if (highlight) ms.push({ box: highlight, level: "ai" });
     // In scan pixels: the underline sits this far under the baseline, and is this thick, on screen.
     const below = 3 / scale, inset = 2 / scale;
@@ -155,16 +155,23 @@ export function LineCrop({ img, line, maxHeight, minHeight = 0, marks = true, la
         if (z <= a) continue;
         // Under the word: its baseline there, or, without a baseline, the bottom of its box.
         const ya = (baselineAt(line, a) ?? wy + wh) + below, yz = (baselineAt(line, z) ?? wy + wh) + below;
-        const high = m.level === "high", aiq = m.level === "aidoubt", ai = m.level === "ai" || aiq;
-        g.lineWidth = (high || ai ? 3 : 2.5) / scale;
-        g.strokeStyle = aiq ? (css.getPropertyValue("--doubt-line").trim() || "#8a5a00")
-          : ai ? (css.getPropertyValue("--accent").trim() || "#1e3557")
-          : high ? (css.getPropertyValue("--danger").trim() || "#9b2c1f") : (css.getPropertyValue("--doubt-line").trim() || "#8a5a00");
-        g.setLineDash(ai ? [8 / scale, 5 / scale] : []);
-        g.beginPath();
-        g.moveTo(a + dx, Math.min(ya - sy, sh - g.lineWidth / 2));
-        g.lineTo(z + dx, Math.min(yz - sy, sh - g.lineWidth / 2));
-        g.stroke();
+        // Each source in its own shape, as in the text (doubt.tsx, Level): the engine solid, the
+        // AI dashed, a code check double, a change that went in a thin accent line (dotted for code).
+        const lv = m.level, high = lv === "high", aiq = lv === "aidoubt", ai = lv === "ai" || aiq;
+        const code = lv === "code", put = lv === "applied" || lv === "codeapplied";
+        const doubtLine = css.getPropertyValue("--doubt-line").trim() || "#8a5a00";
+        const accent = css.getPropertyValue("--accent").trim() || "#1e3557";
+        g.lineWidth = (put ? 2 : code ? 1.6 : high || ai ? 3 : 2.5) / scale;
+        g.strokeStyle = put ? accent : aiq || code ? doubtLine : ai ? accent
+          : high ? (css.getPropertyValue("--danger").trim() || "#9b2c1f") : doubtLine;
+        g.setLineDash(ai ? [8 / scale, 5 / scale] : lv === "codeapplied" ? [2 / scale, 4 / scale] : []);
+        const y = (v: number) => Math.min(v - sy, sh - g.lineWidth / 2);
+        for (const off of code ? [0, 4 / scale] : [0]) {
+          g.beginPath();
+          g.moveTo(a + dx, y(ya) - off);
+          g.lineTo(z + dx, y(yz) - off);
+          g.stroke();
+        }
       }
     }
   }, [img, line, maxHeight, minHeight, marks, doubt, avail, highlight]);

@@ -18,7 +18,8 @@ function check(ok, what) {
 }
 
 const L3 = "l_000000000002"; // "לומר כל נדרי ..." (an offer, a doubt, a split taken)
-const L4 = "l_000000000003"; // "וסלחת לעוננו ולחטאתנו" (a crossed-out word taken)
+const L4 = "l_000000000003"; // "וסלחת לעוננו ולחטאתנו" (a crossed-out word taken, the AI's own doubt)
+const L2 = "l_000000000001"; // approved: a code check's doubt (צריך) and a code check's change taken (לב"ה)
 
 async function run(width, height, label) {
   const b = await chromium.launch();
@@ -50,8 +51,11 @@ async function run(width, height, label) {
   // Line 3 in the list: the doubt amber, the offer dashed, the split that went in highlighted.
   const r3 = row(L3);
   await r3.scrollIntoViewIfNeeded().catch(() => {});
-  const doubt = r3.locator(".doubt-aiq");
-  check(await doubt.count() > 0 && (await doubt.first().innerText()).includes("יאמרו"), `${label}: the AI's doubt not decided yet is amber (יאמרו)`);
+  // 23.12.2026: each source in its own shape, with a hover that says who marked it.
+  const doubt = r3.locator(".doubt-code");
+  const dt = await doubt.first().getAttribute("title").catch(() => null);
+  check(await doubt.count() > 0 && (await doubt.first().innerText()).includes("יאמרו"), `${label}: the AI's offer a code check held back is double-lined (יאמרו)`);
+  check(!!dt && dt.includes("בדיקת קוד עצרה") && dt.includes("יאמר"), `${label}: its hover says a code check held the AI back (${dt})`);
   const offer = r3.locator(".doubt-ai");
   check(await offer.count() > 0 && (await offer.first().innerText()).includes("שנדרו"), `${label}: the AI's offer not decided yet is marked (שנדרו)`);
   const took = r3.locator(".ai-applied");
@@ -60,7 +64,7 @@ async function run(width, height, label) {
   check(!!title && title.includes("ואחרכך") && title.includes("רווח ברור"), `${label}: its hover says what was there and why (${title})`);
   // Words nobody touched: no mark around them.
   const plain = await r3.evaluate((el) => {
-    const marked = [...el.querySelectorAll(".doubt-aiq, .doubt-ai, .ai-applied, .doubt-word, .doubt-high")].map((x) => x.textContent).join(" ");
+    const marked = [...el.querySelectorAll(".doubt-aiq, .doubt-ai, .doubt-code, .ai-applied, .code-applied, .doubt-word, .doubt-high")].map((x) => x.textContent).join(" ");
     return !marked.includes("נדרי") && !marked.includes("לומר");
   });
   check(plain, `${label}: words nobody touched stay plain`);
@@ -69,15 +73,29 @@ async function run(width, height, label) {
   const struck = r4.locator(".tmark-erased");
   check(await struck.count() > 0 && (await struck.first().innerText()).includes("לעוננו"), `${label}: the crossed-out word stays with a strike (לעוננו)`);
   check(await r4.locator(".ai-applied").count() > 0, `${label}: the strike is shown as the AI's change`);
+  const aiq = r4.locator(".doubt-aiq");
+  const aqt = await aiq.first().getAttribute("title").catch(() => null);
+  check(await aiq.count() > 0 && (await aiq.first().innerText()).includes("ולחטאתנו") && !!aqt && aqt.includes("ספק של ה-AI"),
+        `${label}: the AI's own doubt is amber and dashed, its hover says so (${aqt})`);
+  // Line 2, approved: what the AI check still offers there shows too, and a code check's change.
+  const r2 = row(L2);
+  const cd = r2.locator(".doubt-code");
+  check(await cd.count() > 0 && (await cd.first().innerText()).includes("צריך"), `${label}: on an approved line, a code check's doubt shows (צריך)`);
+  const ca = r2.locator(".code-applied");
+  const cat = await ca.first().getAttribute("title").catch(() => null);
+  check(await ca.count() > 0 && !!cat && cat.includes("בדיקת קוד שינתה") && cat.includes("לבה"), `${label}: a code check's change is highlighted, its hover says so (${cat})`);
+  // The key above the list: each kind on the page with who marked it.
+  const key = await page.locator('[aria-label="מקרא הסימונים"]').first().innerText({ timeout: 4000 }).catch(() => "");
+  check(["הצעה של ה-AI", "ספק של ה-AI", "ספק של בדיקת קוד", "ה-AI שינה", "בדיקת קוד שינתה"].every((t) => key.includes(t)), `${label}: the key names every source (${key.replace(/\s+/g, " ")})`);
   await page.screenshot({ path: `${SHOTS}/list-${label}.png`, fullPage: false });
 
   // The line in the field: the same marks behind the text, and under it what the AI changed.
   await r3.locator("button").first().click();
   await page.waitForTimeout(500);
-  const under = page.locator('[aria-label="מה בדיקת ה-AI שינתה בשורה"]').first();
+  const under = page.locator('[aria-label="מה בדיקת ה-AI ובדיקות הקוד שינו בשורה"]').first();
   const underText = await under.innerText({ timeout: 4000 }).catch(() => "");
   check(underText.includes("ואחר כך") && underText.includes("ואחרכך"), `${label}: under the field, what the AI changed and what was there`);
-  check(await page.locator(".fmark-aiq").count() > 0, `${label}: the doubt is amber in the field too`);
+  check(await page.locator(".fmark-code").count() > 0, `${label}: the code check's doubt is double-lined in the field too`);
   check(await page.locator(".fmark-applied").count() > 0, `${label}: the change that went in is highlighted in the field too`);
   await page.screenshot({ path: `${SHOTS}/field-${label}.png`, fullPage: false });
 

@@ -50,6 +50,6 @@ jobs:
           npx next start -p 3100 > /dev/null 2>&1 &
           for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:3100/login && break; sleep 1; done
           npm i --no-save playwright@1 > /dev/null && npx playwright install --with-deps chromium > /dev/null 2>&1
-          node scripts/e2e/live-marks.mjs
+          MOCK_REAL=$RUNNER_TEMP/live node scripts/e2e/live-marks.mjs
       - if: always()
         run: rm -rf "$RUNNER_TEMP/live"

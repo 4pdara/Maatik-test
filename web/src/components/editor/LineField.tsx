@@ -4,7 +4,7 @@ import { useContext, useLayoutEffect } from "react";
 import { Check } from "lucide-react";
 import type { Line } from "@/lib/types";
 import { REGION_LABEL } from "@/lib/types";
-import { appliedMarks, appliedTitle, DoubtContext, fieldMarkClass, plainOf, wordMarks } from "../doubt";
+import { appliedLabel, appliedMarks, appliedTitle, appliedClass, DoubtContext, fieldMarkClass, MarkKey, plainOf, wordMarks } from "../doubt";
 import { markedRuns } from "@/lib/textmarks";
 
 export function LineField({ line, index, fieldRef, size, onText, onSize, legend = true, reading = false }: {
@@ -37,7 +37,7 @@ export function LineField({ line, index, fieldRef, size, onText, onSize, legend 
   let at = 0;
   const layer = [...marks.map((m) => ({ start: m.start, end: m.end, text: m.text, cls: fieldMarkClass(m.level) })),
     ...applied.filter((a) => !marks.some((m) => m.start < a.end && a.start < m.end))
-      .map((a) => ({ start: a.start, end: a.end, text: a.text, cls: "fmark fmark-applied" }))].sort((a, b) => a.start - b.start);
+      .map((a) => ({ start: a.start, end: a.end, text: a.text, cls: a.source === "code" ? "fmark fmark-codeapplied" : "fmark fmark-applied" }))].sort((a, b) => a.start - b.start);
   layer.forEach((m, i) => {
     if (m.start > at) shown.push(line.text.slice(at, m.start));
     shown.push(<mark key={i} className={m.cls}>{m.text}</mark>);
@@ -86,21 +86,17 @@ export function LineField({ line, index, fieldRef, size, onText, onSize, legend 
           <span>סימון שוב באותו מקום מוריד אותו</span>
         </div>
       )}
-      {legend && marks.length > 0 && (
-        <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 text-[13px] text-muted" aria-hidden="true">
-          {marks.some((m) => m.level === "high") && <span className="inline-flex items-center gap-1.5"><span className="doubt-high font-text text-[15px]">מילה</span>כנראה שגוי</span>}
-          {marks.some((m) => m.level === "check") && <span className="inline-flex items-center gap-1.5"><span className="doubt-word font-text text-[15px]">מילה</span>כדאי לבדוק</span>}
-          {marks.some((m) => m.level === "ai") && <span className="inline-flex items-center gap-1.5"><span className="doubt-ai font-text text-[15px]">מילה</span>בדיקת AI קוראת אחרת</span>}
-          {marks.some((m) => m.level === "aidoubt") && <span className="inline-flex items-center gap-1.5"><span className="doubt-aiq font-text text-[15px]">מילה</span>ספק של בדיקת AI</span>}
-          <span>מסומנות גם בסריקה, בקו מתחת למילה</span>
-        </div>
+      {/* The key to this line's marks, with who marked each (the owner, 23.12.2026), in every layout:
+          a phone has no hover. */}
+      {(marks.length > 0 || applied.length > 0) && (
+        <MarkKey className="pt-1" levels={new Set(marks.map((m) => m.level))} applied={new Set(applied.map((a) => a.source))} />
       )}
       {applied.length > 0 && (
-        <ul className="grid gap-0.5 pt-1 text-[13px] text-muted" aria-label="מה בדיקת ה-AI שינתה בשורה">
+        <ul className="grid gap-0.5 pt-1 text-[13px] text-muted" aria-label="מה בדיקת ה-AI ובדיקות הקוד שינו בשורה">
           {applied.map((a) => (
             <li key={`${a.start}-${a.end}`} className="flex flex-wrap items-baseline gap-x-1.5" title={appliedTitle(a)}>
-              <span className="ai-applied font-text text-[15px] text-ink">{plainOf(a.to)}</span>
-              <span>בדיקת AI שינתה, היה</span>
+              <span className={`${appliedClass(a)} font-text text-[15px] text-ink`}>{plainOf(a.to)}</span>
+              <span>{appliedLabel(a)}, היה</span>
               <span className="font-text text-[15px] text-ink">{a.from}</span>
               {(a.kind_label || a.why) && <span>· {[a.kind_label, a.why].filter(Boolean).join(" · ")}</span>}
             </li>
