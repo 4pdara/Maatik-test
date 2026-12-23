@@ -448,6 +448,7 @@ def recognize(slug: str, page: int, model: str = "active") -> dict:
         record.update(seconds=seconds, estimated_usd=_estimate_usd(seconds))
         _log_run(slug, record)
         volume.commit()
+    _guess_writer_once(slug, page)
     return record
 
 
@@ -2290,12 +2291,63 @@ def build_writer_index(started_by: str | None = None) -> dict:
     return rec
 
 
+def _writer_guess_file(slug: str, page: int) -> Path:
+    return DATA / "cache" / "writer-guess" / slug / f"{page:04d}.json"
+
+
+def _writer_guess_key(slug: str, page: int) -> str | None:
+    """What a guess depends on: the known writers' index and where the page's lines are, not their
+    text. None when there is nothing to guess from."""
+    import hashlib
+
+    pg = _read_json(_page_dir(slug) / f"{page:04d}.json")
+    if not pg or not WRITER_INDEX.exists():
+        return None
+    st = WRITER_INDEX.stat()
+    lines = [[l.get("region"), l.get("baseline"), l.get("boundary")] for l in pg.get("lines", [])]
+    raw = json.dumps([st.st_size, int(st.st_mtime), (pg.get("image") or {}).get("file"), lines])
+    return hashlib.sha1(raw.encode()).hexdigest()
+
+
+def _kept_writer_guess(slug: str, page: int, current: bool) -> dict | None:
+    """The guess made for this page; with `current`, only if nothing it depends on changed."""
+    kept = _read_json(_writer_guess_file(slug, page))
+    if not kept or (current and kept.get("key") != _writer_guess_key(slug, page)):
+        return None
+    return kept["guess"]
+
+
+def _guess_writer_once(slug: str, page: int) -> None:
+    """After a page is first read (the owner, 22.12.2026: guess when the manuscript comes in, not
+    whenever a page is opened): one guess, for a page with no writer. Never fails the reading."""
+    try:
+        m = _read_json(_ms_dir(slug) / "manuscript.json", {})
+        if m.get("writer") or (m.get("page_writers") or {}).get(str(page)):
+            return
+        if _writer_guess_key(slug, page) and not _writer_guess_file(slug, page).exists():
+            writer_guess.spawn(slug, page)
+    except Exception as e:  # noqa: BLE001 - the page itself is read and saved
+        print(f"writer guess not started: {type(e).__name__}")
+
+
 @app.function(volumes={DATA.as_posix(): volume}, cpu=1.0, memory=2048, timeout=300)
 def writer_guess(slug: str, page: int) -> dict:
-    """Who probably wrote this page, from its hand, against the pages whose writer is known."""
+    """Who probably wrote this page; the answer is kept, so a page is guessed once."""
+    volume.reload()
+    key = _writer_guess_key(slug, page)
+    guess = _guess_writer(slug, page)
+    if key:
+        f = _writer_guess_file(slug, page)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        _write_json(f, {"key": key, "guess": guess})
+        volume.commit()
+    return guess
+
+
+def _guess_writer(slug: str, page: int) -> dict:
+    """From the page's hand, against the pages whose writer is known."""
     from maatik_engine import writers as wr
 
-    volume.reload()
     idx = _read_json(WRITER_INDEX)
     if not idx or not idx.get("pages"):
         return {"writer": None, "closeness": "none", "candidates": [], "note": "אין עדיין עמודים עם כותב ידוע"}
@@ -2346,7 +2398,8 @@ def api():
     one_at_a_time = asyncio.Lock()
     last_reload = [0.0]
 
-    # These do not touch the volume here, and wait for another machine or for Modal: they must not
+    # These wait for another machine or for Modal (the guess takes the lock itself, for its files
+    # only): they must not
     # hold everyone else back (22.12.2026: the writer's guess held the text and the scan of the page).
     no_files = re.compile(r"/v1/(health|jobs/[^/]+|manuscripts/[^/]+/pages/[0-9]+/writer-guess)")
 
@@ -4128,10 +4181,23 @@ def api():
         return conv
 
     @web.get("/v1/manuscripts/{slug}/pages/{page}/writer-guess")
-    def get_writer_guess(slug: str, page: int):
-        """Who probably wrote this page (our own writer finder, not an AI service)."""
+    async def get_writer_guess(slug: str, page: int, ask: bool = False):
+        """Who probably wrote this page (our own writer finder, not an AI service): the guess made
+        when the page was read, or null. With `ask` (the owner opened "the page's writer"), a new
+        guess if there is none or something changed: on another machine, without holding the lock."""
+        from starlette.concurrency import run_in_threadpool
+
         check(slug, page)
-        return writer_guess.remote(slug, page)
+
+        def kept():
+            fresh()
+            return _kept_writer_guess(slug, page, current=ask)
+
+        async with one_at_a_time:
+            known = await run_in_threadpool(kept)
+        if known or not ask:
+            return known
+        return await run_in_threadpool(writer_guess.remote, slug, page)
 
     @web.post("/v1/writers/rebuild")
     def rebuild_writers(request: Request):

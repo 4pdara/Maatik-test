@@ -136,7 +136,7 @@ def test_slow_guess_does_not_hold_the_page_back(client, monkeypatch):
 
     monkeypatch.setattr(m, "writer_guess", Guess)
     with client:  # one event loop for both requests, as in the container
-        t = threading.Thread(target=lambda: client.get(f"/v1/manuscripts/{slug}/pages/1/writer-guess"))
+        t = threading.Thread(target=lambda: client.get(f"/v1/manuscripts/{slug}/pages/1/writer-guess?ask=true"))
         t.start()
         assert asked.wait(5)
         t0 = time.monotonic()
@@ -149,6 +149,67 @@ def test_slow_guess_does_not_hold_the_page_back(client, monkeypatch):
         t.join(5)
         t2.join(5)
     assert got == [200] and took < 2
+
+
+def test_writer_is_guessed_once(client, monkeypatch):
+    """Asked again only when the known writers or the page's lines changed, not its text."""
+    import json
+
+    import modal_app as m
+
+    slug = _seed(client)
+    m.WRITER_INDEX.parent.mkdir(parents=True, exist_ok=True)
+    m.WRITER_INDEX.write_text('{"pages": [1]}')
+    guesses = []
+
+    def guess(slug, page):
+        guesses.append(page)
+        return {"writer": f"w{len(guesses)}"}
+
+    monkeypatch.setattr(m, "_guess_writer", guess)
+    body = getattr(m.writer_guess, "_raw_f_", None) or m.writer_guess.info.raw_f
+    monkeypatch.setattr(m, "writer_guess", type("G", (), {"remote": staticmethod(body)}))
+    url = f"/v1/manuscripts/{slug}/pages/1/writer-guess"
+    ask = lambda: client.get(url + "?ask=true").json()["writer"]
+    opened = client.get(url)  # opening a page never guesses
+    assert (opened.status_code, opened.json(), guesses) == (200, None, [])
+    assert [ask(), ask()] == ["w1", "w1"]
+    f = m._page_dir(slug) / "0001.json"
+    pg = json.loads(f.read_text(encoding="utf-8"))
+    pg["lines"][0]["text"] += " x"
+    f.write_text(json.dumps(pg), encoding="utf-8")
+    assert ask() == "w1"
+    pg["lines"][0]["baseline"] = [[5, 5], [1, 5]]
+    f.write_text(json.dumps(pg), encoding="utf-8")
+    assert client.get(url).json()["writer"] == "w1"  # opening shows the last guess
+    assert ask() == "w2"
+    m.WRITER_INDEX.write_text('{"pages": [1, 2]}')
+    assert [ask(), ask()] == ["w3", "w3"]
+
+
+def test_reading_a_page_guesses_its_writer_once(client, monkeypatch):
+    import json
+
+    import modal_app as m
+
+    slug = _seed(client)
+    started = []
+    monkeypatch.setattr(m, "writer_guess", type("G", (), {"spawn": staticmethod(lambda s, p: started.append(p))}))
+    m._guess_writer_once(slug, 1)  # no known writers yet
+    m.WRITER_INDEX.parent.mkdir(parents=True, exist_ok=True)
+    m.WRITER_INDEX.write_text('{"pages": [1]}')
+    assert started == []
+    m._guess_writer_once(slug, 1)
+    assert started == [1]
+    f = m._writer_guess_file(slug, 1)
+    f.parent.mkdir(parents=True)
+    f.write_text('{"key": "old", "guess": {"writer": null}}')
+    m._guess_writer_once(slug, 1)  # read again: guessed already
+    f.unlink()
+    mf = m._ms_dir(slug) / "manuscript.json"
+    mf.write_text(json.dumps({**json.loads(mf.read_text(encoding="utf-8")), "page_writers": {"1": "x"}}), encoding="utf-8")
+    m._guess_writer_once(slug, 1)  # its writer is known
+    assert started == [1]
 
 
 def test_training_counts_approved_lines_with_text(client):

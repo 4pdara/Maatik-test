@@ -712,18 +712,25 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
   const [writerOpen, setWriterOpen] = useState(false);
   const [writerDraft, setWriterDraft] = useState("");
   const pageWriter = pageWriters[String(pageNo)] ?? null;
-  // Our writer finder's guess for this page (writers.py; not an AI service), asked for when the
-  // page has no writer, or when the owner opens "the page's writer".
+  // Our writer finder's guess for this page (writers.py; not an AI service), made once when the
+  // page is read. Opening a page only shows it; a new guess is made only when the owner opens
+  // "the page's writer" (the owner, 22.12.2026).
   type WriterGuess = { writer: string | null; closeness: "very" | "close" | "unknown" | "none"; note?: string;
     candidates: { writer: string; distance: number }[]; known_writers?: number };
   const [guessW, setGuessW] = useState<WriterGuess | null>(null);
-  const askGuess = useCallback(async () => {
+  const [guessing, setGuessing] = useState(false);
+  const guessPage = useRef(pageNo);
+  guessPage.current = pageNo;
+  const askGuess = useCallback(async (anew: boolean) => {
+    if (anew) setGuessing(true);
     try {
-      const r = await fetch(`/api/engine/v1/manuscripts/${slug}/pages/${pageNo}/writer-guess`);
-      if (r.ok) setGuessW(await r.json());
+      const r = await fetch(`/api/engine/v1/manuscripts/${slug}/pages/${pageNo}/writer-guess${anew ? "?ask=true" : ""}`);
+      const g = r.ok ? await r.json() : null;
+      if (g && guessPage.current === pageNo) setGuessW(g);  // not the guess of a page left meanwhile
     } catch { /* no guess, nothing shown */ }
+    if (anew && guessPage.current === pageNo) setGuessing(false);
   }, [slug, pageNo]);
-  useEffect(() => { setGuessW(null); }, [pageNo]);
+  useEffect(() => { setGuessW(null); setGuessing(false); }, [pageNo]);
   async function saveWriter(name: string) {
     const r = await fetch(`/api/engine/v1/manuscripts/${slug}/meta`, { method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ page_writers: { [String(pageNo)]: name } }) });
@@ -1323,16 +1330,15 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
   useEffect(() => { if (wide && mode !== "side") setMode("side"); }, [wide, mode]);
 
   const scanImg = useLoadedImage(scanSrc);
-  // What can wait asks the engine only once the scan is here (22.12.2026: the writer's guess wakes a
-  // machine of its own, and held back the text and the scan): the guess, and the next page's
-  // scan, so moving on does not wait for it (the browser keeps scans).
+  // What can wait asks the engine only once the scan is here (22.12.2026): the kept guess of the
+  // writer, and the next page's scan, so moving on does not wait for it (the browser keeps scans).
   const scanHere = scanImg !== null;
   useEffect(() => {
     if (!scanHere) return;
     const t = setTimeout(() => {
       const saving = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
       if (nextPage && view === "original" && !saving) new Image().src = imageUrl(slug, nextPage, manuscript.numbering);
-      if (!pageWriters[String(pageNo)] && !manuscript.writer && !guessW) void askGuess();
+      if (!pageWriters[String(pageNo)] && !manuscript.writer && !guessW) void askGuess(false);
     }, 600);
     return () => clearTimeout(t);
   }, [scanHere, pageNo]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1409,7 +1415,7 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
         hint: "השורות לא בסדר הקריאה: מהשורה הנוכחית, לוחצים על הבאות לפי הסדר הנכון (את נקודת ההתחלה אפשר לשנות בסרגל)." },
     { id: "writer", label: pageWriter ?? manuscript.writer ? `כותב העמוד: ${pageWriter ?? manuscript.writer}`
         : guessW?.writer ? `כותב משוער: ${guessW.writer}` : "כותב העמוד: לא ידוע", icon: <PenLine {...T} />,
-      onClick: () => { setWriterDraft(pageWriter ?? manuscript.writer ?? guessW?.writer ?? ""); setWriterOpen(true); if (!guessW) void askGuess(); },
+      onClick: () => { setWriterDraft(pageWriter ?? manuscript.writer ?? guessW?.writer ?? ""); setWriterOpen(true); void askGuess(true); },
       hint: "מי כתב את העמוד הזה. כשבכתב היד יש כמה כותבים (אגרות, מסמכים), קובעים לכל עמוד. ממנו המודל לומד לזהות כותבים." },
       { id: "search", label: "חיפוש והחלפה", icon: <Search {...T} />, onClick: openSearch,
         hint: "מחפשים מילה בכל כתב היד ומחליפים אותה (Alt+F)." },
@@ -1886,6 +1892,7 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
           <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); void saveWriter(writerDraft); }}>
             <input className="field text-[18px]" autoFocus value={writerDraft} maxLength={200} onChange={(e) => setWriterDraft(e.target.value)}
                    placeholder="למשל: ר' יוסף בירדוגו" aria-label="שם הכותב" />
+            {guessing && !guessW && <p className="m-0 text-muted" role="status">בודק למי הכתב דומה…</p>}
             {guessW && (
               <div className={`alert ${guessW.writer ? "alert-info" : ""} grid gap-1.5`}>
                 {guessW.writer ? (

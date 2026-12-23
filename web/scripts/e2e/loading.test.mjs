@@ -66,6 +66,8 @@ async function run(width, height, label) {
   for (const later of ["/pages/3/writer-guess", "/pages/3/review", "/training"])
     check(at(later) > at("/pages/3") && at(later) > -1, `${label}: ${later} was asked after the text`);
   check(at("/pages/3/writer-guess") > at("/pages/3/image"), `${label}: the writer's guess was asked after the scan`);
+  const asksOf = async () => (await (await fetch(`${MOCK}/mock/asked`)).json()).filter((p) => p.endsWith("/pages/3/writer-guess?ask=true")).length;
+  check(await asksOf() === 0, `${label}: opening a page does not make a new guess of its writer`);
   check(at("/pages/4/image") > at("/pages/3/image"), `${label}: the next page's scan was brought ahead`);
   await click("back to the list", page.locator('nav a[href="/"]:visible').first(), "טוען את כתבי היד", page.locator("#mslist"), "loading-home");
 
