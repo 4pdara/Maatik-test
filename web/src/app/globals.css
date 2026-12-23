@@ -370,6 +370,9 @@ body {
   /* ---------- a screen on its way (ScreenLoading) ---------- */
   .loadline { position: sticky; top: 0; z-index: 21; height: 3px; margin-block-end: -3px; overflow: hidden; background: var(--line); }
   .loadline::after { content: ""; display: block; height: 100%; width: 30%; background: var(--accent); animation: loadline 1.2s ease-in-out infinite alternate; }
+  /* After a click, over whatever screen is shown; not for one that opens at once. */
+  .loadline-click { position: fixed; inset-block-start: 0; inset-inline: 0; z-index: 61; margin: 0; pointer-events: none; animation: loadline-in 0s 150ms both; }
+  @keyframes loadline-in { from { visibility: hidden; } to { visibility: visible; } }
   @keyframes loadline { from { margin-inline-start: 0; } to { margin-inline-start: 70%; } }
   @media (prefers-reduced-motion: reduce) { .loadline::after { width: 100%; animation: none; } }
   /* ---------- manuscripts list: cards with the first page's scan ---------- */

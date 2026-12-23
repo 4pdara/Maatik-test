@@ -45,9 +45,11 @@ async function run(width, height, label) {
     await slow(2);
     const t = Date.now();
     await link.click();
-    await page.getByRole("status").filter({ hasText: text }).waitFor({ timeout: 1500 }).catch(() => {});
+    // The loading screen, or the screen itself when it was brought ahead.
+    const loading = page.getByRole("status").filter({ hasText: text });
+    const first = await Promise.any([loading.waitFor({ timeout: 5000 }).then(() => "the loading screen"), ready.waitFor({ timeout: 5000 }).then(() => "the screen itself")]).catch(() => "nothing");
     const ms = Date.now() - t;
-    check(ms < 1000, `${label}: ${what}: the loading screen came after ${ms} ms, with the engine taking 2 s`);
+    check(ms < 1000, `${label}: ${what}: ${first} came after ${ms} ms, with the engine taking 2 s`);
     const wide = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
     check(!wide, `${label}: ${what}: no sideways scrolling`);
     await shot(name);
@@ -82,6 +84,18 @@ async function run(width, height, label) {
     await stuck("a screen", "/demo/pages", "/m/demo");
   }
   await click("back to the list", page.locator('nav a[href="/"]:visible').first(), "טוען את כתבי היד", page.locator("#mslist"), "loading-home");
+
+  // A click that meets a screen still on its way ahead: the thin line says that it was heard.
+  await slow(0);
+  await page.goto(`${BASE}/m/demo/p/3`);
+  await page.locator("textarea, input[type=text]").first().waitFor();
+  await slow(3);
+  const going = page.waitForRequest((r) => r.url().includes("/stats"));
+  await going;
+  await page.waitForTimeout(200);
+  await page.locator('nav a[href="/stats"]:visible').first().click();
+  check(await page.locator(".loadline").first().waitFor({ timeout: 700 }).then(() => true, () => false), `${label}: a click on a screen still on its way shows the line`);
+  await page.getByText("זמן עבודה").or(page.locator("main:not([aria-busy]) h1")).first().waitFor({ timeout: 15000 });
 
   check(errors.length === 0, `${label}: no script errors ${errors.join(" | ")}`);
   await slow(0);

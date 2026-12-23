@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { PrefetchKind } from "next/dist/client/components/router-reducer/router-reducer-types";
 import { useEffect, useRef, useTransition, type ComponentProps } from "react";
@@ -58,8 +58,14 @@ export function bringSoon(hrefs: string[], ahead: (href: string) => void, first:
 
 /** A link in a long list: its screen is brought when the person is about to open it (the pointer is
  *  over it, a finger touches it, the keyboard reaches it), not for the whole list. */
-export function AheadLink({ href, ...rest }: Omit<ComponentProps<typeof Link>, "href" | "prefetch"> & { href: string }) {
+export function AheadLink({ href, children, ...rest }: Omit<ComponentProps<typeof Link>, "href" | "prefetch"> & { href: string }) {
   const ahead = useAhead();
   const bring = () => ahead(href);
-  return <Link href={href} prefetch={false} onPointerEnter={bring} onTouchStart={bring} onFocus={bring} {...rest} />;
+  return <Link href={href} prefetch={false} onPointerEnter={bring} onTouchStart={bring} onFocus={bring} {...rest}>{children}<Waiting /></Link>;
+}
+
+/** The thin line from a click until its screen comes, when it is still being brought ahead: the
+ *  router then shows no loading screen, and the click seemed to do nothing. */
+function Waiting() {
+  return useLinkStatus().pending ? <span className="loadline loadline-click" aria-hidden="true" /> : null;
 }
