@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AheadLink } from "@/components/AheadLink";
+import { AheadLink, SameScreenLink } from "@/components/AheadLink";
 import { KeepHome } from "@/components/KeepHome";
 import { FreshOnReturn } from "@/components/FreshOnReturn";
 import { SignInAgain } from "@/components/SignInAgain";
@@ -58,8 +58,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
     <>
       {/* On a phone the screen's actions are under ⋮ (DESIGN.md); each opens its form here. */}
       <TopBar user={user} menu={<>
-        <Link href="/?new=1" className="btn">כתב יד חדש</Link>
-        {canTrain(user.role) && <Link href="/?train=1" className="btn">שפר את כל המודלים</Link>}
+        <SameScreenLink href="/?new=1" className="btn">כתב יד חדש</SameScreenLink>
+        {canTrain(user.role) && <SameScreenLink href="/?train=1" className="btn">שפר את כל המודלים</SameScreenLink>}
         <Link href="/quick" className="btn">תעתוק מהיר</Link>
       </>} />
       <FreshOnReturn id="home" at={error ? undefined : asked} keptNote="זו הרשימה מהפעם הקודמת. היא מתעדכנת עכשיו." />

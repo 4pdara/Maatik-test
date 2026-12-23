@@ -19,13 +19,13 @@ export const broughtBefore = (href: string, ms: number) => Date.now() - (brought
 /** While a refresh is awaited: React sometimes does not come back to an answer that has arrived until
  *  something else on the screen changes, and the old screen stayed (measured 22.12.2026, a slow
  *  engine: 7 of 59 entries). So something changes, twice a second, until it is shown. */
-export function useNudge(pending: boolean) {
+export function useNudge(pending: boolean, every = 500) {
   const [, nudge] = useState(0);
   useEffect(() => {
     if (!pending) return;
-    const t = setInterval(() => nudge((n) => n + 1), 500);
+    const t = setInterval(() => nudge((n) => n + 1), every);
     return () => clearInterval(t);
-  }, [pending]);
+  }, [pending, every]);
 }
 
 /** Brings these ahead `first` ms from now and again a few times: a refresh after an action (a page
@@ -43,8 +43,17 @@ export function AheadLink({ href, children, ...rest }: Omit<ComponentProps<typeo
   return <Link href={href} prefetch={false} onPointerEnter={soon} onTouchStart={soon} onFocus={soon} {...rest}>{children}<Waiting /></Link>;
 }
 
-/** The thin line from a click until its screen comes, when it is still being brought ahead: the
- *  router then shows no loading screen, and the click seemed to do nothing. */
+/** A link to the screen the person is on, with something else in the address (a dialog, a filter). */
+export function SameScreenLink({ children, ...rest }: ComponentProps<typeof Link>) {
+  return <Link {...rest}>{children}<Waiting /></Link>;
+}
+
+/** The thin line from a click until its screen comes, when it is still being brought ahead, or is the same
+ *  screen with other data (the statistics' period): the router then shows no loading screen, and the click
+ *  seemed to do nothing. In the second case it often did nothing: the answer came and was not shown
+ *  (23.12.2026, most clicks on another period), so it is nudged as a refresh is. */
 function Waiting() {
-  return useLinkStatus().pending ? <span className="loadline loadline-click" aria-hidden="true" /> : null;
+  const { pending } = useLinkStatus();
+  useNudge(pending, 120);
+  return pending ? <span className="loadline loadline-click" aria-hidden="true" /> : null;
 }

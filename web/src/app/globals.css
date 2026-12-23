@@ -326,6 +326,43 @@ body {
   .alert-danger { border-color: var(--danger); background: rgba(155, 44, 31, 0.06); }
   .alert-ok { border-color: var(--approved); background: var(--approved-bg); }
   .alert-info { border-color: var(--accent); background: var(--accent-tint); }
+  /* ---------- the statistics (app/stats) ---------- */
+  .days { display: flex; align-items: flex-end; gap: 2px; height: 172px; border-block-end: 1px solid var(--line-strong); }
+  .days-low { height: 92px; }
+  .day { position: relative; flex: 1 1 0; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding-block-start: 22px; }
+  .day-bar { display: block; width: 100%; max-width: 24px; min-height: 2px; background: var(--accent); border-start-start-radius: var(--radius); border-start-end-radius: var(--radius); }
+  .day-top { font-size: 14px; line-height: 20px; color: var(--ink-muted); white-space: nowrap; margin-block-start: -20px; }
+  .day-tip { display: none; position: absolute; inset-block-end: calc(100% - 14px); z-index: 5; flex-direction: column; background: var(--surface); border: 1px solid var(--line-strong); box-shadow: var(--pop-shadow); padding: 6px 12px; font-size: 14px; line-height: 21px; white-space: nowrap; pointer-events: none; }
+  .day-tip b { font-weight: 600; }
+  .day-tip-first { inset-inline-start: 0; }
+  .day-tip-last { inset-inline-end: 0; }
+  .day:hover { background: var(--accent-tint); }
+  .day:hover .day-tip { display: flex; }
+  @variant phone { .days { height: 136px; } .days-low { height: 84px; } .days-many { gap: 1px; } }
+
+  .stat-row { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.1fr) 20px; align-items: center; gap: 0 16px; padding-inline: 20px; }
+  .ai-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 2fr) minmax(0, 2.1fr) 20px; align-items: center; gap: 4px 16px; padding: 13px 20px; }
+  .stat-fold + .stat-fold { border-block-start: 1px solid var(--line); }
+  .stat-fold > summary { cursor: pointer; list-style: none; min-height: 52px; }
+  .stat-fold > summary::-webkit-details-marker { display: none; }
+  .stat-fold > summary:hover { background: var(--accent-tint); }
+  .stat-chev { color: var(--ink-muted); justify-self: end; }
+  .stat-fold[open] > summary .stat-chev { transform: rotate(180deg); }
+  .stat-help > summary { cursor: pointer; width: fit-content; min-height: 32px; }
+  .stat-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  .stat-table th { font-weight: 400; font-size: 14px; color: var(--ink-muted); }
+  .stat-table :is(th, td) { text-align: start; padding: 7px 0; padding-inline-end: 16px; border-block-end: 1px solid var(--line); vertical-align: top; }
+  .stat-table tbody tr:last-child td { border-block-end: 0; }
+  @variant phone {
+    .stat-row { grid-template-columns: auto auto minmax(0, 1fr) 20px; gap: 2px 18px; padding: 11px 16px; }
+    .stat-row > :first-child { grid-column: 1 / 4; }
+    .stat-row > [data-k] { grid-row: 2; font-size: 15px; }
+    .stat-row > [data-k]::after { content: " " attr(data-k); color: var(--ink-muted); }
+    .stat-row > .stat-chev { grid-area: 1 / 4 / 3 / 5; }
+    .ai-row { grid-template-columns: auto minmax(0, 1fr) 20px; padding: 13px 16px; }
+    .ai-row > .bar { grid-area: 2 / 1 / 3 / 3; }
+    .ai-row > .stat-chev { grid-area: 1 / 3 / 3 / 4; }
+  }
   /* ---------- the toolbox (Toolbox.tsx): every tool in one fixed column, with its name ---------- */
   .tstrip { border-bottom: 1px solid var(--line); background: var(--surface); padding-block: 5px; }
   .tstrip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; }

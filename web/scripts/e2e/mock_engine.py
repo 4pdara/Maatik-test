@@ -12,6 +12,32 @@ import tempfile, pathlib
 _now = usr.now_iso()
 EVENTS = [{"ts": _now, "user": "owner", "kind": "login"}, {"ts": _now, "user": "owner", "kind": "active", "slug": "demo"},
           {"ts": _now, "user": "moti", "kind": "save", "slug": "demo", "page": 1, "changes": {"approved": 12, "corrected": 3, "edited": 4, "added": 0, "deleted": 0, "region": 0, "unapproved": 0}}]
+# MOCK_BUSY=1: a month of work, as the statistics look in use (stats.test.mjs, screenshots).
+TRAININGS, USED = [], None
+if os.environ.get("MOCK_BUSY"):
+    import datetime as _dt, random as _rnd
+    _r, _t = _rnd.Random(7), _dt.datetime.now(_dt.timezone.utc)
+    USERS["dina"] = usr.new_user("dina", "דינה לוי", "secret-password-3", "editor", "owner")
+    USERS["old"] = usr.new_user("old", "יוסף אברהמי", "secret-password-4", "editor", "owner")
+    for _name, _share, _speed in (("owner", 0.8, 95), ("moti", 0.55, 140), ("dina", 0.2, 60)):
+        for _d in range(80, 0, -1):
+            _day = _t - _dt.timedelta(days=_d)
+            if _day.weekday() == 5 or _r.random() > _share: continue
+            _n = _r.randint(12, 170)
+            for _m in range(_n):
+                EVENTS.append({"ts": (_day.replace(hour=8, minute=0) + _dt.timedelta(minutes=_m)).isoformat(timespec="seconds"), "user": _name, "kind": "active", "slug": "demo"})
+            EVENTS.append({"ts": _day.replace(hour=12).isoformat(timespec="seconds"), "user": _name, "kind": "save", "slug": "demo", "page": _d,
+                           "changes": {"approved": int(_n * _speed / 60), "corrected": int(_n * _speed / 150), "edited": 9, "added": _r.randint(0, 3), "deleted": _r.randint(0, 2), "region": 0, "unapproved": 0}})
+    EVENTS.sort(key=lambda e: e["ts"])
+    for _k in range(9):
+        TRAININGS.append({"slug": ["demo", "ms-b"][_k % 2], "version": f"v{_k + 1}", "started_by": "owner", "created_at": (_t - _dt.timedelta(days=75 - 8 * _k)).isoformat(timespec="seconds"),
+                          "promoted": _k % 3 != 2, "train_lines": 300 + 90 * _k, "before": {"cer": 0.12 - 0.008 * _k}, "after": {"cer": 0.11 - 0.008 * _k}})
+    _ms = ["כתב יד לבדיקה", "אגרות 1", "דרשות לשבתות השנה", "חידושים על מסכת שבת", "פנקס הקהילה", "שאלות ותשובות, כרך ב", "פירוש על התורה"]
+    USED = {"month_usd": 6.38, "cap_usd": 10.0, "days": 30, "period": {"requests": 91, "usd": 6.38, "failed": 3, "seconds_avg": 27.4},
+            "by_user": {"owner": {"requests": 74, "usd": 5.2}, "moti": {"requests": 17, "usd": 1.18}},
+            "by_manuscript": {("demo" if _i == 0 else "ms-b" if _i == 1 else f"ms-{_i}"): {"requests": 30 - 4 * _i, "usd": round(2.1 - 0.29 * _i, 2), "name": _n} for _i, _n in enumerate(_ms)},
+            "months": [{"month": "2026-12", "requests": 91, "usd": 6.38}, {"month": "2026-11", "requests": 40, "usd": 2.71}] + [{"month": f"2026-{m:02d}", "requests": 0, "usd": 0} for m in (10, 9, 8, 7)],
+            "recent": [{"at": (_t - _dt.timedelta(hours=5 * _i)).isoformat(timespec="seconds"), "slug": ["demo", "ms-b"][_i % 2], "page": _i + 1, "by": "owner", "usd": 0.07, "seconds": 21, "failed": _i == 3} for _i in range(15)]}
 INVITES = []
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from PIL import Image, ImageDraw
@@ -181,12 +207,15 @@ class H(BaseHTTPRequestHandler):
         if p == "/v1/invites": return self.send(200, [inv_mod.public(i) for i in INVITES][::-1])
         if p == "/v1/dictionary": return self.send(200, {"words": [], "sources": {}, "approved": {"words": [], "removed": []}})
         if p == "/v1/stats":
-            out = act.summarize(EVENTS, [])
+            days = int((re.search(r"days=([0-9]+)", self.path) or [0, 30])[1])
+            since = act.since_days(days).isoformat(timespec="seconds")
+            out = act.summarize([e for e in EVENTS if e["ts"] >= since], TRAININGS)
             seen = {x["user"] for x in out["users"]}
             out["users"] += [act.empty_stats(n) for n in USERS if n not in seen]
             for x in out["users"]:
                 x["display_name"] = USERS[x["user"]]["display_name"]; x["role"] = USERS[x["user"]]["role"]
-            out["days"] = 30
+            out["days"] = days
+            if self.who() and USERS.get(self.who(), {}).get("role") != "admin": out["users"] = [x for x in out["users"] if x["user"] == self.who()]
             return self.send(200, out)
         if p == "/v1/shared-models":
             out = shared.summary(pathlib.Path(tempfile.mkdtemp()), {"demo": MS})
@@ -242,7 +271,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/v1/manuscripts/demo/pages/1/review":
             if REVIEW: return self.send(200, REVIEW)
             return self.send(404, {"detail": "no review yet"})
-        if p == "/v1/assistant/usage": return self.send(200, {"month_usd": 0.42, "cap_usd": 10.0, "days": 30,
+        if p == "/v1/assistant/usage": return self.send(200, USED or {"month_usd": 0.42, "cap_usd": 10.0, "days": 30,
             "period": {"requests": 6, "usd": 0.42, "failed": 1, "seconds_avg": 24.5},
             "by_user": {"owner": {"requests": 6, "usd": 0.42}},
             "by_manuscript": {"demo": {"requests": 4, "usd": 0.30, "name": "כתב יד לבדיקה"}, "ms-b": {"requests": 2, "usd": 0.12, "name": "אגרות 1"}},
