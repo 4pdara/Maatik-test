@@ -47,7 +47,7 @@ export interface Line {
    *  from where the line stands. */
   column?: "R" | "L" | "full";
   /** Corrections made by the AI review (or taken from it by the owner), with the words they replaced. */
-  ai_fixes?: { from: string; to: string; kind: string; at: string; by: string; why?: string }[];
+  ai_fixes?: { from: string; to: string; kind: string; at: string; by: string; why?: string; gate?: string }[];
   /** Erased words and holes marked in the text (16.12.2026). */
   marks?: TextMark[];
   /** The split of the transcription gave this line text very far from what the engine read

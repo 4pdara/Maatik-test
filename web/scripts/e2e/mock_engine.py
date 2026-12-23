@@ -86,7 +86,7 @@ import os
 # writer crossed out, kept as an erased mark beside the text). Synthetic text only.
 REVIEW = None
 if os.environ.get("MOCK_REVIEW"):
-    _l2, _l3 = PAGE["lines"][2], PAGE["lines"][3]
+    _l1, _l2, _l3 = PAGE["lines"][1], PAGE["lines"][2], PAGE["lines"][3]
     _l2["ai_fixes"] = [{"from": "ואחרכך", "to": "ואחר כך", "kind": "split", "at": _now, "by": "owner"}]
     _l3["ai_fixes"] = [{"from": "לעוננו", "to": "~~לעוננו~~", "kind": "word", "at": _now, "by": "owner", "why": "קו מחיקה על המילה"}]
     _l3["marks"] = [{"kind": "erased", "start": 6, "end": 12, "t": "לעוננו", "box": None}]
@@ -97,7 +97,14 @@ if os.environ.get("MOCK_REVIEW"):
                   _it(1, _l2["id"], "שנדרו", "שנדרי", "letter", "חילוף אות דומה", "האות האחרונה יוד", "suggested"),
                   _it(2, _l2["id"], "יאמרו", "יאמר", "extra", "אות מיותרת", "ספק באות האחרונה", "suggested",
                       doubt=True, gate="engine_score", preticked=True),
-                  _it(3, _l2["id"], "ואחרכך", "ואחר כך", "split", "הפרדת מילים מחוברות", "רווח ברור בין המילים", "accepted")]}
+                  _it(3, _l2["id"], "ואחרכך", "ואחר כך", "split", "הפרדת מילים מחוברות", "רווח ברור בין המילים", "accepted"),
+                  # 23.12.2026: a code check's doubt (the AI held back: the word is there twice) on line 2,
+                  # the AI's own doubt on line 4, and a code check's offer that went in on line 2.
+                  _it(4, _l1["id"], "צריך", "צריכין", "word", "מילה אחרת", "", "suggested", doubt=True, gate="number"),
+                  _it(5, _l3["id"], "ולחטאתנו", "ולחטאותינו", "missing", "אות חסרה", "לא ברור בסריקה", "suggested", doubt=True, gate="ai_doubt"),
+                  _it(6, _l1["id"], "לבה", 'לב"ה', "quotes", "גרשיים", "סימן ראשי התיבות כמו בשאר כתב היד", "accepted",
+                      doubt=True, gate="abbreviation")]}
+    _l1["ai_fixes"] = [{"from": "לבה", "to": 'לב"ה', "kind": "quotes", "at": _now, "by": "owner", "gate": "abbreviation"}]
 if os.environ.get("MOCK_LONG"):
     def _ln(i):
         y = 40 + i * 28
@@ -159,10 +166,20 @@ if os.environ.get("MOCK_LIKELY"):
             l["likely"] = True
 MS = {"slug": "demo", "has_transcription": True, "name": "כתב יד לבדיקה", "active_model": None, "split": None, "page_labels": {},
       "script_type": None, "training_permission": "none"}
+# MOCK_REAL=<folder>: page 1 is a real page of the test site and its review (page.json, review.json,
+# written by .github/scripts/live_marks.py), for live-marks.mjs. Only on the runner; never printed.
+if os.environ.get("MOCK_REAL"):
+    _d = pathlib.Path(os.environ["MOCK_REAL"])
+    PAGE = json.loads((_d / "page.json").read_text(encoding="utf-8"))
+    REVIEW = json.loads((_d / "review.json").read_text(encoding="utf-8"))
+
+
 def image():
     im = Image.new("RGB", (W, H), (236, 226, 204)); d = ImageDraw.Draw(im)
     for l in PAGE["lines"]:
-        (x0, y0), _, (x1, y1), _ = l["boundary"]
+        if not l.get("boundary"): continue
+        xs, ys = [p[0] for p in l["boundary"]], [p[1] for p in l["boundary"]]
+        x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
         x = x1
         while x > x0 + 40:
             w = 40 + (x * 7) % 90

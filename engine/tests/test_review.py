@@ -63,3 +63,18 @@ def test_run_applies_nothing_until_the_owner_takes_it(monkeypatch):
     out = rv.decide(review, page, accept=[], reject=[ids["כיחטאנו"]])
     assert out == {"accepted": 0, "undone": 1, "rejected": 0, "missing": []}
     assert lines[0]["text"] == "כיחטאנו ראשינו"
+
+
+def test_decide_keeps_who_made_the_fix():
+    """23.12.2026: a code check's own offer that went in is kept with its gate, so the editor
+    highlights it as the code's change, not the AI's; the AI's own carries none."""
+    page = {"lines": [_line(0, "אמר רזל ונשמע")]}
+    lid = page["lines"][0]["id"]
+    review = {"revision": 1, "items": [
+        {"id": "a", "line_id": lid, "from": "רזל", "to": 'רז"ל', "kind": "quotes", "why": "", "status": "suggested",
+         "doubt": True, "gate": "abbreviation"},
+        {"id": "b", "line_id": lid, "from": "ונשמע", "to": "ונשמעו", "kind": "missing", "why": "", "status": "suggested"}]}
+    out = rv.decide(review, page, accept=["a", "b"], reject=[])
+    assert out["accepted"] == 2
+    fixes = {f["from"]: f.get("gate") for f in page["lines"][0]["ai_fixes"]}
+    assert fixes == {"רזל": "abbreviation", "ונשמע": None}

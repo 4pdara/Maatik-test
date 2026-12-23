@@ -4,7 +4,7 @@ import { markTitle } from "@/lib/textmarks";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Line, Point } from "@/lib/types";
 import { lineBox } from "@/lib/geometry";
-import { DoubtContext, wordMarks } from "./doubt";
+import { DoubtContext, scanClass, scanMarks } from "./doubt";
 
 /** The whole scan with every line's shape on it. The active line is framed, and the
  *  view scrolls to it whenever it changes. In drawing mode clicks become points. */
@@ -205,7 +205,7 @@ export function ScanView({
   })();
   const gutter = ord.inGutter.length ? Math.round(ordPx * 2.6) : 0;
   const doubtMap = useContext(DoubtContext);
-  const doubt = active ? wordMarks(active, doubtMap).filter((m) => m.box) : [];
+  const doubt = active ? scanMarks(active, doubtMap) : [];
 
   function startPan(e: React.PointerEvent<HTMLDivElement>) {
     if (e.pointerType === "touch") return;
@@ -279,8 +279,12 @@ export function ScanView({
           ))}
           {marks && doubt.map((w, i) => (
             // Under the word, a little below its box: the writing itself stays clear.
-            <line key={i} className={w.level === "aidoubt" ? "wbox-aiq" : w.level === "ai" ? "wbox-ai" : w.level === "high" ? "wbox-high" : "wbox"} x1={w.box![0]} x2={w.box![0] + w.box![2]}
-                  y1={w.box![1] + w.box![3] + 6 * k} y2={w.box![1] + w.box![3] + 6 * k} />
+            <g key={i}>
+              <line className={scanClass(w.level)} x1={w.box[0]} x2={w.box[0] + w.box[2]}
+                    y1={w.box[1] + w.box[3] + 6 * k} y2={w.box[1] + w.box[3] + 6 * k} />
+              {w.level === "code" && <line className={scanClass(w.level)} x1={w.box[0]} x2={w.box[0] + w.box[2]}
+                    y1={w.box[1] + w.box[3] + 10 * k} y2={w.box[1] + w.box[3] + 10 * k} />}
+            </g>
           ))}
           {lines.flatMap((l) => (l.marks ?? []).filter((m) => m.box).map((m, j) => (
             // Erased words and holes the editor marked: a frame around the place on the scan.

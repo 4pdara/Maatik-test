@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
 import { Check } from "lucide-react";
 import { suspectPlacement } from "@/lib/placement";
 import { diffSegments } from "@/lib/diff";
 import type { Line } from "@/lib/types";
 import { REGION_LABEL } from "@/lib/types";
-import { MarkedText } from "../doubt";
+import { appliedMarks, DoubtContext, MarkedText, MarkKey, wordMarks } from "../doubt";
 import { LineCrop, type Scan } from "../StripView";
 import { modelName } from "@/lib/modelName";
 
@@ -40,8 +40,16 @@ export function LineList({ lines, kinds, activeId, onPick, editor, side, showMod
   let prev: string | null = null;
   // Line numbers by id: a word between the lines shows the line it belongs to.
   const number = new Map(lines.map((l, i) => [l.id, i + 1]));
+  // The key to the page's marks, above the list: each kind there, with who marked it (23.12.2026).
+  const doubt = useContext(DoubtContext);
+  const levels = new Set<string>(), applied = new Set<string>();
+  for (const l of lines) {
+    for (const m of wordMarks(l, doubt)) levels.add(m.level);
+    for (const a of appliedMarks(l, doubt)) applied.add(a.source);
+  }
   return (
     <div ref={list} className="min-h-0 flex-1 overflow-auto border-t border-line max-lg:overflow-visible">
+      <MarkKey className="border-b border-line px-2 py-1.5" levels={levels} applied={applied} />
       {lines.map((l, i) => {
         const k = kinds.get(l.id) ?? "full";
         const head = k !== prev && (k === "R" || k === "L") ? (k === "R" ? "טור ימין" : "טור שמאל")

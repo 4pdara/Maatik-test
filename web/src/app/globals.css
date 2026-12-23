@@ -120,9 +120,20 @@ body {
   /* The AI check's doubts not decided yet: amber like the engine's doubts, dashed (22.12.2026). */
   .doubt-aiq { background: var(--doubt-bg); border-block-end: 2px dashed var(--doubt-line); color: var(--ink); padding-inline: 2px; }
   .fmark-aiq { background: var(--doubt-bg); box-shadow: none; background-image: linear-gradient(to left, var(--doubt-line) 60%, transparent 60%); background-size: 8px 2px; background-repeat: repeat-x; background-position: bottom; }
-  /* What the AI check changed and a person took: a soft highlight, no line (hover says what was there). */
-  .ai-applied { background: var(--accent-tint); border-radius: 2px; padding-inline: 1px; }
-  .fmark-applied { background: var(--accent-tint); box-shadow: none; }
+  /* What the AI check changed and a person took: a highlight in the accent colour, no line (its
+     hover says what was there). Stronger than the active line's tint, so it shows there too
+     (the owner, 23.12.2026: he did not see it). */
+  .ai-applied { background: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 3px; padding-inline: 1px; color: var(--ink); }
+  .fmark-applied { background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: none; border-radius: 3px; }
+  /* What a code check changed (abbreviation marks): the same highlight with a dotted line. */
+  .code-applied { background: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 3px; padding-inline: 1px; color: var(--ink);
+    border-block-end: 2px dotted var(--ink-muted); }
+  .fmark-codeapplied { background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: none; border-radius: 3px;
+    background-image: radial-gradient(circle, var(--ink-muted) 1px, transparent 1.3px); background-size: 5px 3px; background-repeat: repeat-x; background-position: bottom; }
+  /* A code check's doubt (it held the AI back, or offers its own): a double amber line, no fill. */
+  .doubt-code { border-block-end: 3.5px double var(--doubt-line); color: var(--ink); padding-inline: 2px; }
+  .fmark-code { background: linear-gradient(var(--doubt-line), var(--doubt-line)) bottom / 100% 1.5px no-repeat,
+    linear-gradient(var(--doubt-line), var(--doubt-line)) left 0 bottom 3.5px / 100% 1.5px no-repeat; box-shadow: none; }
   .fmark-ai { background: var(--accent-tint); box-shadow: none; background-image: linear-gradient(to left, var(--accent) 60%, transparent 60%); background-size: 8px 2px; background-repeat: repeat-x; background-position: bottom; }
   /* Erased words and holes in the paper (marked by the editor, 16.12.2026). Behind the field, like
      the doubt marks: the typed letters stay as they are, the mark is drawn under them. Erased: a
@@ -188,6 +199,9 @@ body {
   .tbox-hole { fill: none; stroke: var(--ink-muted); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
   .wbox-aiq { fill: none; stroke: var(--doubt-line); stroke-width: 3; stroke-dasharray: 8 5; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
   .wbox-ai { fill: none; stroke: var(--accent); stroke-width: 3; stroke-dasharray: 8 5; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+  .wbox-code { fill: none; stroke: var(--doubt-line); stroke-width: 1.6; vector-effect: non-scaling-stroke; pointer-events: none; }
+  .wbox-applied { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+  .wbox-codeapplied { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 2 4; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
   /* "Marks on the scan" off: only the current line's outline stays, thin. */
   .marks-off .ln { fill: transparent; stroke: transparent; }
   .marks-off .ln-on { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 6 4; }

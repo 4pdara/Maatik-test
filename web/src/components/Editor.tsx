@@ -72,7 +72,7 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
     for (const it of aiReview?.items ?? []) {
       if (it.status === "suggested") m.set(it.line_id, [...(m.get(it.line_id) ?? []), it]);
       else if (it.status === "accepted" || it.status === "applied")
-        a.set(it.line_id, [...(a.get(it.line_id) ?? []), { from: it.from, to: it.to, why: it.why, kind_label: it.kind_label }]);
+        a.set(it.line_id, [...(a.get(it.line_id) ?? []), { from: it.from, to: it.to, why: it.why, kind_label: it.kind_label, gate: it.gate }]);
     }
     return [m, a];
   }, [aiReview]);

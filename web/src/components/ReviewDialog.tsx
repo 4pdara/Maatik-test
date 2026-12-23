@@ -6,23 +6,13 @@ import { EngineError, decideReview, getPage, getReview, startReview, waitForJob,
 import type { Line } from "@/lib/types";
 import { Modal } from "./Modal";
 import { LineCrop, WordCrop, useNarrow, type Scan } from "./StripView";
-import { findWords, plainOf, spanBox, ToText } from "./doubt";
+import { findWords, GATE_LABEL, plainOf, spanBox, ToText } from "./doubt";
 
 const ICON = { size: 18, strokeWidth: 1.5 } as const;
 type Box = [number, number, number, number];
 
 /** Why a code gate held a correction back as a doubt (engine/maatik_engine/fix_gates.py). */
-const GATE: Record<string, string> = {
-  ai_doubt: "ה-AI עצמו לא בטוח",
-  big_change: "משנה יותר מחצי האותיות",
-  number: "נוגע במספר או במראה מקום",
-  dictionary: "מחליף מילה שכבר אושרה בכתב היד במילה שלא",
-  kind_off: "סוג תיקון שנדחה הרבה בכתב היד הזה",
-  engine_sure: "המנוע בטוח במילה",
-  engine_score: "המנוע מוצא שהתיקון לא מתאים לתמונה",
-  ambiguous: "המילה מופיעה בשורה יותר מפעם אחת",
-  abbreviation: "סימן ראשי תיבות שונה ממה שבשאר כתב היד",
-};
+const GATE = GATE_LABEL;
 /** Comes ticked: a clear one (only a space or quote marks moved) that no gate held, or a doubt
  *  of the image-fit check (the owner's pick, 20.12.2026). Never on an approved line. */
 const ticked = (i: ReviewItem) => i.status === "suggested" && !i.approved_line && (i.preticked || (i.mechanical && !i.doubt));
