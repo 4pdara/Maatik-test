@@ -8,8 +8,9 @@ import { TrainAll } from "@/components/TrainAll";
 import { ContinueCard } from "@/components/ContinueCard";
 import { TopBar } from "@/components/TopBar";
 import { ManuscriptMenu } from "@/components/ManuscriptMenu";
-import { MsViewSwitch } from "@/components/MsViewSwitch";
+import { MsList, type MsItem } from "@/components/MsList";
 import { MS_VIEW_COOKIE, type MsView } from "@/lib/msview";
+import { MS_SORT_COOKIE, asSort } from "@/lib/mssort";
 import { cookies } from "next/headers";
 import { thumbUrl } from "@/lib/api";
 import { engineJson } from "@/lib/engine-server";
@@ -23,7 +24,16 @@ export const dynamic = "force-dynamic";
  *  Comes with the list, in one request (engine: list_manuscripts with progress). Null while the
  *  engine is still summing up the manuscript's pages (right after an update). */
 interface Progress { first: number | null; lines: number; approved: number; recognized: number; off_pages: number[] }
-interface Row { slug: string; name: string | null; active_model: string | null; reads_with?: string; pages: number; numbering?: number; progress?: Progress | null }
+interface Row { slug: string; name: string | null; active_model: string | null; reads_with?: string; pages: number; numbering?: number; progress?: Progress | null;
+  /** ISO times: when it was added, and when it or one of its pages last changed (engine, 23.12.2026). */
+  created_at?: string | null; updated_at?: string | null }
+
+/** When the manuscript was added: its own record, else the date in its address (ms-YYYYMMDD-…). */
+function createdOf(r: Row): string | null {
+  if (r.created_at) return r.created_at;
+  const m = /^ms-(\d{4})(\d{2})(\d{2})-/.exec(r.slug);
+  return m ? `${m[1]}-${m[2]}-${m[3]}T00:00:00+00:00` : null;
+}
 
 function stateOf(p: Progress | null): { text: string; cls: string } | null {
   if (!p) return null;
@@ -46,6 +56,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
   if (!user) return <SignInAgain />;
   const saved = (await cookies()).get(MS_VIEW_COOKIE)?.value;
   const view: MsView = saved === "rows" || saved === "list" ? saved : "cards";
+  const sort = asSort((await cookies()).get(MS_SORT_COOKIE)?.value);
   const asked = Date.now();
   let rows: Row[] = [];
   let error: string | null = null;
@@ -85,19 +96,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
         {!error && rows.length === 0 && (
           <p className="alert text-muted">אין עדיין כתבי יד. לוחצים על "כתב יד חדש" ומעלים את הסריקות.</p>
         )}
-        {rows.length > 0 && (
-          <div className="mb-2.5 flex items-center gap-3">
-            <span className="eyebrow flex-1 font-semibold">כל כתבי היד · <span className="num">{rows.length}</span></span>
-            <MsViewSwitch initial={view} listId="mslist" />
-          </div>
-        )}
-        <ul className="mscards" id="mslist" data-view={view}>
-          {rows.map((r) => {
-            const p = r.progress ?? null;
-            const st = stateOf(p);
-            const share = p && p.lines ? Math.round((100 * p.approved) / p.lines) : 0;
-            return (
-              <li key={r.slug} className="mscard">
+        {rows.length > 0 && <MsList initialView={view} initialSort={sort} items={rows.map((r): MsItem => {
+          const p = r.progress ?? null;
+          const st = stateOf(p);
+          const share = p && p.lines ? Math.round((100 * p.approved) / p.lines) : 0;
+          return { slug: r.slug,
+            keys: { name: r.name ?? r.slug, created: createdOf(r), updated: r.updated_at ?? createdOf(r), share: p && p.lines ? p.approved / p.lines : null },
+            card: (
+              <>
                 <div className="mscard-scan" aria-hidden="true">
                   {p?.first != null && (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -125,10 +131,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
                     {st && <span className={st.cls}>{st.text}</span>}
                   </span>
                 </div>
-              </li>
-            );
-          })}
-        </ul>
+              </>
+            ) };
+        })} />}
       </main>
     </>
   );
