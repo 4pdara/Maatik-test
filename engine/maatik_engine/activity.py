@@ -19,6 +19,8 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .kept_files import KeptFiles
+
 # transcription_import is recorded but not counted as proofreading: the approvals are the file's.
 KINDS = ("login", "active", "save", "train_start", "recognize_all", "upload", "create_manuscript", "transcription_import",
          "page_delete", "page_restore", "reread_line", "invite_create", "invite_used", "manuscript_delete",
@@ -64,20 +66,29 @@ def append(root: Path, event: dict, *, writer: str) -> Path:
     return path
 
 
-def read(root: Path, since: datetime) -> list[dict]:
+def _events(text: str) -> list[dict]:
     out = []
+    for line in text.splitlines():
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(e, dict):
+            out.append(e)
+    return out
+
+
+def read(root: Path, since: datetime, kept: KeptFiles | None = None) -> list[dict]:
+    """The events since then, by time. With `kept`, only new or changed files are opened."""
+    out: list[dict] = []
     if not root.exists():
         return out
     first_month = since.strftime("%Y-%m")
-    for month_dir in sorted(p for p in root.iterdir() if p.is_dir() and p.name >= first_month):
-        for f in month_dir.glob("*.jsonl"):
-            for line in f.read_text(encoding="utf-8").splitlines():
-                try:
-                    e = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if e.get("ts", "") >= since.isoformat(timespec="seconds"):
-                    out.append(e)
+    start = since.isoformat(timespec="seconds")
+    files = [f for d in sorted(p for p in root.iterdir() if p.is_dir() and p.name >= first_month) for f in sorted(d.glob("*.jsonl"))]
+    texts = kept.read(files, _events) if kept else [_events(f.read_text(encoding="utf-8")) for f in files]
+    for events in texts:
+        out += [e for e in events or [] if e.get("ts", "") >= start]
     return sorted(out, key=lambda e: e["ts"])
 
 

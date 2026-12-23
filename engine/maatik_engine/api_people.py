@@ -4,12 +4,20 @@ the helpers they share with the other routes (the volume, who is asking, the act
 
 from fastapi import HTTPException, Request
 
+import json
+
 from maatik_engine import activity as act
 from maatik_engine import users as usr
 
 
+def _training(text: str) -> dict | None:
+    """What the statistics need of a model version's metrics.json (without its long log)."""
+    met = json.loads(text)
+    return {k: v for k, v in met.items() if k != "training"} if isinstance(met, dict) else None
+
+
 def register(web, *, DATA, ACTIVITY, SLUG_RE, volume, fresh, actor, log, require_admin,
-             load_users, save_users, read_json, write_json) -> None:
+             load_users, save_users, read_json, write_json, kept, save_kept) -> None:
     _read_json, _write_json = read_json, write_json
     @web.get("/v1/users")
     def list_users():
@@ -199,11 +207,12 @@ def register(web, *, DATA, ACTIVITY, SLUG_RE, volume, fresh, actor, log, require
         users = load_users()
         me = actor(request)
         trainings = []
-        for m in (DATA / "manuscripts").glob("*/models/v*/metrics.json"):
-            met = _read_json(m)
+        files = sorted((DATA / "manuscripts").glob("*/models/v*/metrics.json"))
+        for m, met in zip(files, kept.read(files, _training)):
             if met and met.get("started_by"):
                 trainings.append(dict(met, slug=m.parents[2].name))
-        out = act.summarize(act.read(ACTIVITY, act.since_days(days)), trainings)
+        out = act.summarize(act.read(ACTIVITY, act.since_days(days), kept), trainings)
+        save_kept()
         seen = {s["user"] for s in out["users"]}
         out["users"] += [act.empty_stats(n) for n in users if n not in seen]
         for s in out["users"]:

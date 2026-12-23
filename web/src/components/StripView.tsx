@@ -1,37 +1,74 @@
 "use client";
 
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import type { Line } from "@/lib/types";
 import { lineBox } from "@/lib/geometry";
 import { DoubtContext, wordMarks } from "./doubt";
 
-/** The scan, loaded once, for cutting lines out of it. If loading fails (the engine was
- *  restarting, a dropped connection) it tries again, up to three times, instead of leaving the
- *  strip empty until the page is reloaded. `decode()` is only a speed-up: on some phones it
- *  fails for large images that load fine, so the load event is enough. */
-export function useLoadedImage(src: string): HTMLImageElement | null {
-  const [img, setImg] = useState<HTMLImageElement | null>(null);
-  useEffect(() => {
-    let alive = true;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    setImg(null);
-    const load = (attempt: number) => {
-      const i = new Image();
-      i.onload = () => {
-        if (!alive) return;
-        i.decode().catch(() => undefined).finally(() => { if (alive) setImg(i); });
-      };
-      i.onerror = () => {
-        if (!alive || attempt >= 3) return;
-        timer = setTimeout(() => load(attempt + 1), 1500 * (attempt + 1));
-      };
-      i.src = attempt ? `${src}${src.includes("?") ? "&" : "?"}retry=${attempt}` : src;
+/** A scan on the screen: a picture of it, and the size of the scan itself, which is what the lines'
+ *  places are measured in. The picture may be a lighter copy, smaller than the scan. */
+export interface Scan { el: HTMLImageElement; width: number; height: number }
+
+/** Load a picture. If loading fails (the engine was restarting, a dropped connection) it tries
+ *  again, up to three times, instead of leaving the strip empty until the page is reloaded.
+ *  `decode()` is only a speed-up: on some phones it fails for large images that load fine, so the
+ *  load event is enough. Returns the way to stop. */
+function loadPicture(src: string, done: (i: HTMLImageElement) => void): () => void {
+  let alive = true;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const load = (attempt: number) => {
+    const i = new Image();
+    i.onload = () => {
+      if (!alive) return;
+      i.decode().catch(() => undefined).finally(() => { if (alive) done(i); });
     };
-    load(0);
-    return () => { alive = false; if (timer) clearTimeout(timer); };
-  }, [src]);
-  return img;
+    i.onerror = () => {
+      if (!alive || attempt >= 3) return;
+      timer = setTimeout(() => load(attempt + 1), 1500 * (attempt + 1));
+    };
+    i.src = attempt ? `${src}${src.includes("?") ? "&" : "?"}retry=${attempt}` : src;
+  };
+  load(0);
+  return () => { alive = false; if (timer) clearTimeout(timer); };
+}
+
+/** How long the page is on the screen before the whole scan is brought too: only enough that someone
+ *  leafing through the pages does not load megabytes for each. Proofreading is done on the whole
+ *  scan (the owner, 22.12.2026), so it always comes, also when the phone saves data. */
+const WHOLE_AFTER_MS = 700;
+
+/** The scan, for showing and for cutting lines out of it: first `light`, a copy about a sixth of the
+ *  size (22.12.2026: on a phone the lines' pictures waited for the whole scan), then the scan
+ *  itself, for zooming in. `size`: the scan's, known once the page is. `src`: what to show now. */
+export function useScan(whole: string, light: string | null, size: { width: number; height: number } | null): { scan: Scan | null; src: string } {
+  const [got, setGot] = useState<{ el: HTMLImageElement; src: string; of: string; whole: boolean } | null>(null);
+  useEffect(() => {
+    const stops: (() => void)[] = [];
+    const bringWhole = () => stops.push(loadPicture(whole, (el) => setGot({ el, src: whole, of: whole, whole: true })));
+    if (light) {
+      stops.push(loadPicture(light, (el) => {
+        setGot({ el, src: light, of: whole, whole: false });
+        const t = setTimeout(bringWhole, WHOLE_AFTER_MS);
+        stops.push(() => clearTimeout(t));
+      }));
+    } else bringWhole();
+    return () => stops.forEach((stop) => stop());
+  }, [whole, light]);
+  const now = got?.of === whole ? got : null;
+  const w = size?.width, h = size?.height;
+  const scan = useMemo<Scan | null>(() => {
+    if (!now) return null;
+    const natural = { width: now.el.naturalWidth, height: now.el.naturalHeight };
+    return { el: now.el, ...(now.whole || !w || !h ? natural : { width: w, height: h }) };
+  }, [now, w, h]);
+  return { scan, src: now?.src ?? light ?? whole };
+}
+
+/** Draw a part of the scan, given in the scan's own pixels, from whichever picture of it is here. */
+function drawPart(g: CanvasRenderingContext2D, scan: Scan, x: number, y: number, w: number, h: number, dx: number, dy: number) {
+  const fx = scan.el.naturalWidth / scan.width, fy = scan.el.naturalHeight / scan.height;
+  g.drawImage(scan.el, x * fx, y * fy, w * fx, h * fy, dx, dy, w, h);
 }
 
 /** Height of the baseline at x (scan pixels), between its points; null without a baseline. */
@@ -55,7 +92,7 @@ function baselineAt(line: Line, x: number): number | null {
  *  word is, so it points at that word and not at the line below it (the owner, 10.12.2026).
  *  Nothing is drawn over the letters (the owner, 10.12.2026: frames on the words hid them). */
 export function LineCrop({ img, line, maxHeight, minHeight = 0, marks = true, label, highlight = null }: {
-  img: HTMLImageElement; line: Line; maxHeight: number; marks?: boolean; label: string;
+  img: Scan; line: Line; maxHeight: number; marks?: boolean; label: string;
   /** Never lower than this: a longer line is folded into rows instead. */
   minHeight?: number;
   /** One place on the scan to point at (a word of the AI review's table): underlined like a mark. */
@@ -81,7 +118,7 @@ export function LineCrop({ img, line, maxHeight, minHeight = 0, marks = true, la
     const pad = 6;
     const b = lineBox(line);
     const sx = Math.max(0, b.x - pad), sy = Math.max(0, b.y - pad);
-    const sw = Math.min(img.naturalWidth - sx, b.w + 2 * pad), sh = Math.min(img.naturalHeight - sy, b.h + 2 * pad);
+    const sw = Math.min(img.width - sx, b.w + 2 * pad), sh = Math.min(img.height - sy, b.h + 2 * pad);
     if (sw <= 0 || sh <= 0) return;
     const fit = Math.min(avail / sw, maxHeight / sh);
     // Rows: one if the line fits readably; otherwise as many (at most 3) as keep it readable.
@@ -109,7 +146,7 @@ export function LineCrop({ img, line, maxHeight, minHeight = 0, marks = true, la
       const top = r * (rowH + gap);
       const dx = segW - w - x0; // scan x to x in this row
       g.setTransform(scale * dpr, 0, 0, scale * dpr, 0, top * dpr);
-      g.drawImage(img, x0, sy, w, sh, segW - w, 0, w, sh);
+      drawPart(g, img, x0, sy, w, sh, segW - w, 0);
       g.lineCap = "round";
       for (const m of ms) {
         // The part of the word in this row (a word cut by the fold is marked in both rows).
@@ -137,7 +174,7 @@ export function LineCrop({ img, line, maxHeight, minHeight = 0, marks = true, la
 /** One word (or a few) cut from the scan, with a little of the writing on both sides, as tall
  *  as the line: for comparing a correction with what is written (the AI review's table). */
 export function WordCrop({ img, line, box, height, label }: {
-  img: HTMLImageElement; line: Line; box: [number, number, number, number]; height: number; label: string;
+  img: Scan; line: Line; box: [number, number, number, number]; height: number; label: string;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [cssW, setCssW] = useState(0);
@@ -145,9 +182,9 @@ export function WordCrop({ img, line, box, height, label }: {
     const c = ref.current;
     if (!c) return;
     const lb = lineBox(line);
-    const sy = Math.max(0, Math.min(lb.y, box[1]) - 4), ey = Math.min(img.naturalHeight, Math.max(lb.y + lb.h, box[1] + box[3]) + 4);
+    const sy = Math.max(0, Math.min(lb.y, box[1]) - 4), ey = Math.min(img.height, Math.max(lb.y + lb.h, box[1] + box[3]) + 4);
     const sh = ey - sy, side = Math.round(0.6 * sh);
-    const sx = Math.max(0, box[0] - side), ex = Math.min(img.naturalWidth, box[0] + box[2] + side);
+    const sx = Math.max(0, box[0] - side), ex = Math.min(img.width, box[0] + box[2] + side);
     const sw = ex - sx;
     if (sw <= 0 || sh <= 0) return;
     const scale = Math.min(height / sh, 3);
@@ -157,7 +194,7 @@ export function WordCrop({ img, line, box, height, label }: {
     setCssW(Math.round(sw * scale));
     const g = c.getContext("2d")!;
     g.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
-    g.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+    drawPart(g, img, sx, sy, sw, sh, 0, 0);
     // The sides, outside the word, a little paler: the eye goes to the word.
     g.fillStyle = "rgba(251, 248, 242, 0.45)";
     g.fillRect(0, 0, box[0] - sx, sh);
@@ -169,12 +206,11 @@ export function WordCrop({ img, line, box, height, label }: {
 /** The scan strip of the line view: the line before (small, faded), the line being edited
  *  (large), the text field right under it, and the line after. The eye moves a few pixels
  *  between the writing and the transcription, not across the screen. */
-export function StripScan({ src, lines, index, onGo, marks = true, onMarks, children }: {
-  src: string; lines: Line[]; index: number; onGo: (i: number) => void; children: React.ReactNode;
+export function StripScan({ img, lines, index, onGo, marks = true, onMarks, children }: {
+  img: Scan | null; lines: Line[]; index: number; onGo: (i: number) => void; children: React.ReactNode;
   /** The doubt underlines under the line ("marks on the scan", the same choice as in the page view). */
   marks?: boolean; onMarks?: (on: boolean) => void;
 }) {
-  const img = useLoadedImage(src);
   const narrow = useNarrow();
   const prev = lines[index - 1], cur = lines[index], next = lines[index + 1];
   const ctx = (l: Line | undefined, i: number, where: string) => l && (

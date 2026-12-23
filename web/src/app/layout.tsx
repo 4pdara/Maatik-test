@@ -9,7 +9,12 @@ import "@fontsource/frank-ruhl-libre/700.css";
 import "./globals.css";
 import { MobileNav, NavRail } from "@/components/MobileNav";
 
-export const metadata: Metadata = { title: "מעתיק · אתר בדיקה", description: "הגהת תעתוק של כתבי יד" };
+export const metadata: Metadata = {
+  title: "מעתיק · אתר בדיקה", description: "הגהת תעתוק של כתבי יד",
+  // For the picture of a link sent to someone (an invitation): it needs the site's full address.
+  metadataBase: new URL("https://pdara-maatik-test--maatik-test-web.us-east.modal.run"),
+  openGraph: { title: "מעתיק · אתר בדיקה", description: "הגהת תעתוק של כתבי יד", locale: "he_IL", type: "website" },
+};
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

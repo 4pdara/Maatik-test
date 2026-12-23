@@ -39,6 +39,22 @@ jobs:
           for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:3100/login && break; sleep 1; done
       - run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
       - run: node scripts/e2e/editor.test.mjs
+      # Speed, the statistics and the logo (from the main repository, 23.12.2026).
+      - run: node scripts/e2e/loading.test.mjs
+      - run: node scripts/e2e/instant.test.mjs
+      - run: node scripts/e2e/scan.test.mjs
+      - run: node scripts/e2e/tabs.test.mjs
+      - run: node scripts/e2e/stay.test.mjs
+      - run: |
+          MOCK_BUSY=1 MOCK_SUSPECT=off MOCK_PORT=8766 python scripts/e2e/mock_engine.py > mock-busy.log 2>&1 &
+          MAATIK_REQUIRE_PASSWORD=1 MAATIK_ENGINE_URL=http://127.0.0.1:8766 npx next start -p 3102 > next-busy.log 2>&1 &
+          for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:3102/login && break; sleep 1; done
+          BASE=http://127.0.0.1:3102 node scripts/e2e/stats.test.mjs
+      - run: |
+          MAATIK_REQUIRE_PASSWORD=1 npx next start -p 3101 > next-password.log 2>&1 &
+          for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:3101/login && break; sleep 1; done
+          BASE=http://127.0.0.1:3101 node scripts/e2e/kept.test.mjs
+          BASE=http://127.0.0.1:3101 node scripts/e2e/icons.test.mjs
       # The AI check's marks (22.12.2026): the mock again, with a review of page 1, and screenshots.
       - run: |
           pkill -f mock_engine.py || true

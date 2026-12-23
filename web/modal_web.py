@@ -16,6 +16,8 @@ Cost: the container stops after 5 idle minutes; while it runs it is half a core 
 import os
 import subprocess
 import sys
+import threading
+import urllib.request
 from pathlib import Path
 
 import modal
@@ -54,11 +56,18 @@ image = (
         "cd /app && npm ci --no-audit --no-fund",
         "cd /app && NEXT_TELEMETRY_DISABLED=1 npx next build",
         # The standalone server does not include the static files; copy them next to it.
-        "cp -r /app/.next/static /app/.next/standalone/.next/static",
+        "cp -r /app/.next/static /app/.next/standalone/.next/static && cp -r /app/public /app/.next/standalone/public",
     )
 )
 
 app = modal.App("maatik-test-web", image=image)
+
+
+def _wake_engine(engine_url: str) -> None:
+    try:
+        urllib.request.urlopen(f"{engine_url.rstrip('/')}/v1/health", timeout=30).close()
+    except Exception:  # noqa: BLE001 - "unauthorized" is an answer too: it is awake
+        pass
 
 
 @app.function(
@@ -77,4 +86,6 @@ app = modal.App("maatik-test-web", image=image)
 def web():
     env = dict(os.environ, PORT=str(PORT), HOSTNAME="0.0.0.0", NODE_ENV="production",
                NEXT_TELEMETRY_DISABLED="1", MAATIK_REQUIRE_PASSWORD="1")
+    # The engine sleeps too: woken now, together with the site, and not only when the first screen asks.
+    threading.Thread(target=_wake_engine, args=(env["MAATIK_ENGINE_URL"],), daemon=True).start()
     subprocess.Popen(["node", "server.js"], cwd="/app/.next/standalone", env=env)

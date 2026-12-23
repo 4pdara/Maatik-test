@@ -5,6 +5,12 @@ is not installed."""
 
 import io
 import json
+import os
+import re
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -98,6 +104,275 @@ def test_read_routes(client):
     assert json.dumps(hits, ensure_ascii=False).count("ישראל") >= 1
     assert client.get(f"/v1/manuscripts/{slug}/pages/2").status_code == 404
     assert client.get("/v1/manuscripts/BAD/pages/1").status_code in (400, 404, 422)
+
+
+def test_home_page_asks_once(client):
+    """?progress=true gives what the page lists say, also after a save and a deleted page."""
+    slug = _seed(client)
+    url = "/v1/manuscripts?progress=true"
+    assert "progress" not in client.get("/v1/manuscripts").json()[0]
+    assert client.get(url).json()[0]["progress"] == {"first": 1, "lines": 3, "approved": 1, "recognized": 1, "off_pages": []}
+    pg = client.get(f"/v1/manuscripts/{slug}/pages/1").json()
+    for l in pg["lines"]:
+        l["status"] = "approved"
+    assert client.put(f"/v1/manuscripts/{slug}/pages/1", json=pg, headers={"x-maatik-user": "owner"}).status_code == 200
+    assert client.get(url).json()[0]["progress"]["approved"] == 3
+    row = client.get(f"/v1/manuscripts/{slug}/pages").json()[0]
+    assert (row["page"], row["approved"], row["revision"], row["test"], row["label"]) == (1, 3, 2, False, None)
+    assert client.delete(f"/v1/manuscripts/{slug}/pages/1", headers={"x-maatik-user": "owner"}).status_code == 200
+    assert client.get(url).json()[0]["progress"]["first"] is None
+
+
+def test_lighter_copy_of_a_scan(client):
+    """size=read: smaller, the same proportions, made once, moved with the page; the scan stays."""
+    from PIL import Image
+
+    import modal_app as m
+
+    slug = _seed(client)
+    scan = m._page_dir(slug) / "0001.jpg"
+    Image.effect_noise((3000, 4200), 60).convert("RGB").save(scan, "JPEG", quality=90)
+    before = scan.read_bytes()
+    url = f"/v1/manuscripts/{slug}/pages/1/image"
+    r = client.get(url + "?size=read")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+    with Image.open(io.BytesIO(r.content)) as im:
+        assert im.size == (1429, 2000)
+    assert len(r.content) < len(before) / 2
+    copy = m._page_dir(slug) / "0001.read.webp"
+    made = copy.stat().st_mtime_ns
+    assert client.get(url + "?size=read").content == r.content and copy.stat().st_mtime_ns == made
+    assert client.get(url).content == before == scan.read_bytes()
+    from maatik_engine.pagestore import page_files
+
+    assert copy in page_files(m._ms_dir(slug), 1)
+    assert [p["page"] for p in client.get(f"/v1/manuscripts/{slug}/pages").json()] == [1]
+    copy.unlink()
+    scan.write_bytes(b"\xff\xd8 broken")  # no copy can be made: the scan itself is the answer
+    assert client.get(url + "?size=read").content == scan.read_bytes()
+
+
+def test_slow_guess_does_not_hold_the_page_back(client, monkeypatch):
+    """The writer's guess waits for another machine; the page's text comes meanwhile."""
+    import threading
+    import time
+
+    import modal_app as m
+
+    slug = _seed(client)
+    asked, let_go = threading.Event(), threading.Event()
+
+    class Guess:
+        @staticmethod
+        def remote(slug, page):
+            asked.set()
+            let_go.wait(10)
+            return {"writer": None}
+
+    monkeypatch.setattr(m, "writer_guess", Guess)
+    with client:  # one event loop for both requests, as in the container
+        t = threading.Thread(target=lambda: client.get(f"/v1/manuscripts/{slug}/pages/1/writer-guess?ask=true"))
+        t.start()
+        assert asked.wait(5)
+        t0 = time.monotonic()
+        got = []
+        t2 = threading.Thread(target=lambda: got.append(client.get(f"/v1/manuscripts/{slug}/pages/1").status_code))
+        t2.start()
+        t2.join(3)
+        took = time.monotonic() - t0
+        let_go.set()
+        t.join(5)
+        t2.join(5)
+    assert got == [200] and took < 2
+
+
+def test_writer_is_guessed_once(client, monkeypatch):
+    """Asked again only when the known writers or the page's lines changed, not its text."""
+    import json
+
+    import modal_app as m
+
+    slug = _seed(client)
+    m.WRITER_INDEX.parent.mkdir(parents=True, exist_ok=True)
+    m.WRITER_INDEX.write_text('{"pages": [1]}')
+    guesses = []
+
+    def guess(slug, page):
+        guesses.append(page)
+        return {"writer": f"w{len(guesses)}"}
+
+    monkeypatch.setattr(m, "_guess_writer", guess)
+    body = getattr(m.writer_guess, "_raw_f_", None) or m.writer_guess.info.raw_f
+    monkeypatch.setattr(m, "writer_guess", type("G", (), {"remote": staticmethod(body)}))
+    url = f"/v1/manuscripts/{slug}/pages/1/writer-guess"
+    ask = lambda: client.get(url + "?ask=true").json()["writer"]
+    opened = client.get(url)  # opening a page never guesses
+    assert (opened.status_code, opened.json(), guesses) == (200, None, [])
+    assert [ask(), ask()] == ["w1", "w1"]
+    f = m._page_dir(slug) / "0001.json"
+    pg = json.loads(f.read_text(encoding="utf-8"))
+    pg["lines"][0]["text"] += " x"
+    f.write_text(json.dumps(pg), encoding="utf-8")
+    assert ask() == "w1"
+    pg["lines"][0]["baseline"] = [[5, 5], [1, 5]]
+    f.write_text(json.dumps(pg), encoding="utf-8")
+    assert client.get(url).json()["writer"] == "w1"  # opening shows the last guess
+    assert ask() == "w2"
+    m.WRITER_INDEX.write_text('{"pages": [1, 2]}')
+    assert [ask(), ask()] == ["w3", "w3"]
+
+
+def test_reading_a_page_guesses_its_writer_once(client, monkeypatch):
+    import json
+
+    import modal_app as m
+
+    slug = _seed(client)
+    started = []
+    monkeypatch.setattr(m, "writer_guess", type("G", (), {"spawn": staticmethod(lambda s, p: started.append(p))}))
+    m._guess_writer_once(slug, 1)  # no known writers yet
+    m.WRITER_INDEX.parent.mkdir(parents=True, exist_ok=True)
+    m.WRITER_INDEX.write_text('{"pages": [1]}')
+    assert started == []
+    m._guess_writer_once(slug, 1)
+    assert started == [1]
+    f = m._writer_guess_file(slug, 1)
+    f.parent.mkdir(parents=True)
+    f.write_text('{"key": "old", "guess": {"writer": null}}')
+    m._guess_writer_once(slug, 1)  # read again: guessed already
+    f.unlink()
+    mf = m._ms_dir(slug) / "manuscript.json"
+    mf.write_text(json.dumps({**json.loads(mf.read_text(encoding="utf-8")), "page_writers": {"1": "x"}}), encoding="utf-8")
+    m._guess_writer_once(slug, 1)  # its writer is known
+    assert started == [1]
+
+
+def test_training_counts_approved_lines_with_text(client):
+    import modal_app as m
+
+    slug = _seed(client)
+    assert client.get(f"/v1/manuscripts/{slug}/training").json()["approved_train_lines"] == 1 == m._approved_train_lines(slug)
+
+
+def test_models_screen_counts_as_training_does_and_reads_a_page_once(client, monkeypatch):
+    import modal_app as m
+    from maatik_engine import shared, train_lines
+
+    slug = _seed(client)
+    mf, pf = m._ms_dir(slug) / "manuscript.json", m._page_dir(slug) / "0001.json"
+    mf.write_text(json.dumps({**json.loads(mf.read_text(encoding="utf-8")), "training_permission": "owner"}), encoding="utf-8")
+    page = json.loads(pf.read_text(encoding="utf-8"))
+    for l in page["lines"]:
+        l.update(text="ועל כל ישראל", status="approved")
+    page["lines"][0]["text"] = "(...)"  # approved, but nothing in it to learn from
+    pf.write_text(json.dumps(page, ensure_ascii=False), encoding="utf-8")
+    os.utime(pf, (1_700_000_000, 1_700_000_000))
+
+    def exact():
+        return sum(len(tp["lines"]) for *_, tp, _ in shared.collect(m.DATA / "manuscripts", [slug], skip_test_pages=True))
+
+    read = []
+    real = train_lines.training_page
+    monkeypatch.setattr(train_lines, "training_page", lambda p: read.append(1) or real(p))
+
+    def shown():
+        r = client.get("/v1/shared-models")
+        assert r.status_code == 200, r.text
+        return next(l for l in r.json()["layers"] if l["layer"] == "general")["estimate_all"]
+
+    assert exact() == len(page["lines"]) - 1 == m._approved_train_lines(slug) - 1  # not the approved lines
+    assert shown() == shared.estimate(exact(), 6)
+    assert shown() == shared.estimate(exact(), 6) and len(read) == 1  # the second time: ready
+    page["lines"][1]["status"] = "pending"
+    pf.write_text(json.dumps(page, ensure_ascii=False), encoding="utf-8")
+    os.utime(pf, (1_700_000_100, 1_700_000_100))
+    assert shown() == shared.estimate(exact(), 6) and len(read) == 2  # changed: read again
+    # A test page is never counted.
+    mf.write_text(json.dumps({**json.loads(mf.read_text(encoding="utf-8")), "split": {"test": [1], "train": []}}), encoding="utf-8")
+    assert shown() == shared.estimate(0, 6) == shared.estimate(exact(), 6)
+
+
+OPENED: list[str] | None = None  # the files opened while a request is looked at
+
+
+def _note_open(event, args):
+    if OPENED is not None and event == "open":
+        OPENED.append(str(args[0]))
+
+
+sys.addaudithook(_note_open)
+
+
+def test_no_screen_reads_many_files_again_at_every_visit(client):
+    """The API answers one request at a time, so a screen that reads the library's pages, or the
+    hundreds of small log files, holds everyone for up to a minute (the models screen and the
+    statistics, 23.12.2026). What is counted from pages comes from an index (page_index.py,
+    train_lines.py), what the logs say from kept_files.py. A new request of a screen belongs in this list."""
+    import modal_app as m
+
+    global OPENED
+    slug = _seed(client)
+    mf, d = m._ms_dir(slug) / "manuscript.json", m._page_dir(slug)
+    mf.write_text(json.dumps({**json.loads(mf.read_text(encoding="utf-8")), "training_permission": "owner"}), encoding="utf-8")
+    page = json.loads((d / "0001.json").read_text(encoding="utf-8"))
+    page["lines"][0].update(text="ועל כל ישראל", status="approved")
+    for n in range(1, 13):
+        (d / f"{n:04d}.jpg").write_bytes((d / "0001.jpg").read_bytes())
+        f = d / f"{n:04d}.json"
+        f.write_text(json.dumps({**page, "page": n}, ensure_ascii=False), encoding="utf-8")
+        os.utime(f, (1_700_000_000 + n, 1_700_000_000 + n))
+    who = {"x-maatik-user": "owner"}
+    u = f"/v1/manuscripts/{slug}"
+    # The logs: a file for each start of the API, and for each run.
+    from maatik_engine import runlog
+    old = time.time() - 2 * 86400
+    at = datetime.fromtimestamp(old, timezone.utc).isoformat(timespec="seconds")
+    logs = []
+    for i in range(40):
+        f = m.DATA / "activity" / at[:7] / f"ta-{i}.jsonl"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"ts": at[:14] + f"{i:02d}:00+00:00", "user": "moti", "kind": "active", "slug": slug}) + "\n", encoding="utf-8")
+        logs += [f, runlog.write(m.ASSISTANT_USAGE, {"kind": "assistant", "at": at, "by": "owner", "slug": slug, "usd": 0.01}),
+                 runlog.write(m._ms_dir("other") / "runs.jsonl", {"kind": "doubt", "status": "ok", "estimated_usd": 0.02, "summary": {"pages": [1]}})]
+        v = m._ms_dir(slug) / "models" / f"v{i + 1}" / "metrics.json"
+        v.parent.mkdir(parents=True)
+        v.write_text(json.dumps({"version": f"v{i + 1}", "created_at": at, "promoted": False, "started_by": "moti", "train_lines": 1}), encoding="utf-8")
+        logs.append(v)
+    (m._ms_dir("other") / "runs.jsonl").write_text("", encoding="utf-8")
+    for f in logs:
+        os.utime(f, (old, old))
+    screens = ["/v1/manuscripts?progress=true", "/v1/manuscripts", "/v1/shared-models", "/v1/stats?days=30",
+               "/v1/assistant/usage?days=30", "/v1/users", "/v1/users/owner", "/v1/invites", "/v1/dictionary",
+               u, f"{u}/pages", f"{u}/training", f"{u}/models", f"{u}/doubt/estimate"]
+    asks = [(p, lambda p=p: client.get(p, headers=who)) for p in screens]
+    asks.append(("improve all the models", lambda: client.post("/v1/calibrate-all", json={"dry_run": True}, headers=who)))
+    for what, ask in asks:
+        first = ask()
+        assert first.status_code == 200, (what, first.text)
+        OPENED = []
+        again = ask()
+        read, OPENED = [f for f in OPENED if re.search(r"/pages/[0-9]{4}\.json$|/activity/|/runs\.d/|usage\.d/", f)
+                        or ("/metrics.json" in f and what.startswith("/v1/stats"))], None
+        assert again.status_code == 200 and again.json() == first.json(), what
+        assert not read, (what, len(read))
+    s = {x["user"]: x for x in client.get("/v1/stats?days=30", headers=who).json()["users"]}["moti"]
+    assert s["active_minutes"] == 40 and len(s["trainings"]) == 40
+    assert client.get("/v1/assistant/usage?days=30", headers=who).json()["period"]["requests"] == 40
+    assert client.get(f"{u}/doubt/estimate", headers=who).json()["based_on_pages"] == 40
+    # The next start of the API takes them from the kept files, and sees a new minute of work.
+    raw = getattr(m.api, "_raw_f_", None) or m.api.info.raw_f
+    again = TestClient(raw())
+    again.headers.update(client.headers)
+    f = m.DATA / "activity" / at[:7] / "ta-new.jsonl"
+    f.write_text(json.dumps({"ts": at[:14] + "50:00+00:00", "user": "moti", "kind": "active", "slug": slug}) + "\n", encoding="utf-8")
+    OPENED = []
+    s = {x["user"]: x for x in again.get("/v1/stats?days=30", headers=who).json()["users"]}["moti"]
+    read, OPENED = [x for x in OPENED if "/activity/" in x or "metrics.json" in x], None
+    assert s["active_minutes"] == 41
+    # local.jsonl is this API's own log, written a moment ago: such a file is never kept on disk.
+    assert {Path(x).name for x in read} == {"local.jsonl", "ta-new.jsonl"}
+    row = next(r for r in client.post("/v1/calibrate-all", json={}, headers=who).json()["manuscripts"] if r["slug"] == slug)
+    assert row["approved_train_lines"] == m._approved_train_lines(slug) == 12
 
 
 def test_save_page_and_conflict(client):

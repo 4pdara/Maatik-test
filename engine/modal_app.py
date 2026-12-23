@@ -17,13 +17,15 @@ import json
 import re
 import shutil
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import modal
 
 from maatik_engine import BASE_MODELS, DEFAULT_MODEL
 from maatik_engine.test_environment import check_deploy_environment
+from maatik_engine.page_index import PageIndex
+from maatik_engine.train_lines import TrainLines
 
 # Maatik-test: refuse to deploy or run anywhere but the separate Modal environment.
 check_deploy_environment()
@@ -137,6 +139,7 @@ volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MAX_IMAGE_BYTES = 40 * 1024 * 1024
+PROGRESS_SECONDS = 20.0  # at most this long on pages not summed up yet, in one visit to the home page
 
 
 def _page_dir(slug: str) -> Path:
@@ -437,6 +440,12 @@ def recognize(slug: str, page: int, model: str = "active") -> dict:
                     summary["signatures_job"] = fill_signatures.spawn(slug, [page], "auto").object_id
             else:
                 summary["page_json"] = "kept (page already proofread)"
+        try:  # the lighter copy for the screen, so the first to open the page does not wait for it
+            from maatik_engine import scancopy
+
+            scancopy.make_read_copy(pages / f"{page:04d}.jpg")
+        except Exception as e:  # noqa: BLE001 - made when the page is opened
+            print(f"read copy not made: {type(e).__name__}")
         record.update(status="ok", summary=summary)
     except Exception as e:  # noqa: BLE001 - record the failure, then re-raise
         record.update(status="failed", error=str(e)[:2000])
@@ -446,6 +455,7 @@ def recognize(slug: str, page: int, model: str = "active") -> dict:
         record.update(seconds=seconds, estimated_usd=_estimate_usd(seconds))
         _log_run(slug, record)
         volume.commit()
+    _guess_writer_once(slug, page)
     return record
 
 
@@ -2375,12 +2385,63 @@ def build_writer_index(started_by: str | None = None) -> dict:
     return rec
 
 
+def _writer_guess_file(slug: str, page: int) -> Path:
+    return DATA / "cache" / "writer-guess" / slug / f"{page:04d}.json"
+
+
+def _writer_guess_key(slug: str, page: int) -> str | None:
+    """What a guess depends on: the known writers' index and where the page's lines are, not their
+    text. None when there is nothing to guess from."""
+    import hashlib
+
+    pg = _read_json(_page_dir(slug) / f"{page:04d}.json")
+    if not pg or not WRITER_INDEX.exists():
+        return None
+    st = WRITER_INDEX.stat()
+    lines = [[l.get("region"), l.get("baseline"), l.get("boundary")] for l in pg.get("lines", [])]
+    raw = json.dumps([st.st_size, int(st.st_mtime), (pg.get("image") or {}).get("file"), lines])
+    return hashlib.sha1(raw.encode()).hexdigest()
+
+
+def _kept_writer_guess(slug: str, page: int, current: bool) -> dict | None:
+    """The guess made for this page; with `current`, only if nothing it depends on changed."""
+    kept = _read_json(_writer_guess_file(slug, page))
+    if not kept or (current and kept.get("key") != _writer_guess_key(slug, page)):
+        return None
+    return kept["guess"]
+
+
+def _guess_writer_once(slug: str, page: int) -> None:
+    """After a page is first read (the owner, 22.12.2026: guess when the manuscript comes in, not
+    whenever a page is opened): one guess, for a page with no writer. Never fails the reading."""
+    try:
+        m = _read_json(_ms_dir(slug) / "manuscript.json", {})
+        if m.get("writer") or (m.get("page_writers") or {}).get(str(page)):
+            return
+        if _writer_guess_key(slug, page) and not _writer_guess_file(slug, page).exists():
+            writer_guess.spawn(slug, page)
+    except Exception as e:  # noqa: BLE001 - the page itself is read and saved
+        print(f"writer guess not started: {type(e).__name__}")
+
+
 @app.function(volumes={DATA.as_posix(): volume}, cpu=1.0, memory=2048, timeout=300)
 def writer_guess(slug: str, page: int) -> dict:
-    """Who probably wrote this page, from its hand, against the pages whose writer is known."""
+    """Who probably wrote this page; the answer is kept, so a page is guessed once."""
+    volume.reload()
+    key = _writer_guess_key(slug, page)
+    guess = _guess_writer(slug, page)
+    if key:
+        f = _writer_guess_file(slug, page)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        _write_json(f, {"key": key, "guess": guess})
+        volume.commit()
+    return guess
+
+
+def _guess_writer(slug: str, page: int) -> dict:
+    """From the page's hand, against the pages whose writer is known."""
     from maatik_engine import writers as wr
 
-    volume.reload()
     idx = _read_json(WRITER_INDEX)
     if not idx or not idx.get("pages"):
         return {"writer": None, "closeness": "none", "candidates": [], "note": "אין עדיין עמודים עם כותב ידוע"}
@@ -2431,8 +2492,15 @@ def api():
     one_at_a_time = asyncio.Lock()
     last_reload = [0.0]
 
+    # These wait for another machine or for Modal (the guess takes the lock itself, for its files
+    # only): they must not
+    # hold everyone else back (22.12.2026: the writer's guess held the text and the scan of the page).
+    no_files = re.compile(r"/v1/(health|jobs/[^/]+|manuscripts/[^/]+/pages/[0-9]+/writer-guess)")
+
     @web.middleware("http")
     async def serialize(request: Request, call_next):
+        if request.method == "GET" and no_files.fullmatch(request.url.path):
+            return await call_next(request)
         async with one_at_a_time:
             return await call_next(request)
 
@@ -2534,10 +2602,21 @@ def api():
         return name
 
     from maatik_engine import api_people
+    from maatik_engine.kept_files import KeptFiles
+
+    # What the many small files say: the statistics (activity, trainings, the assistant's use), and
+    # the runs of every manuscript, for the cost estimates.
+    kept_small = KeptFiles(DATA / "cache" / "kept-small.json", DATA)
+    kept_runs = KeptFiles(DATA / "cache" / "kept-runs.json", DATA)
+
+    def save_kept() -> None:
+        if kept_small.save() | kept_runs.save():
+            volume.commit()
 
     api_people.register(web, DATA=DATA, ACTIVITY=ACTIVITY, SLUG_RE=SLUG_RE, volume=volume, fresh=fresh,
                         actor=actor, log=log, require_admin=require_admin, load_users=load_users,
-                        save_users=save_users, read_json=_read_json, write_json=_write_json)
+                        save_users=save_users, read_json=_read_json, write_json=_write_json,
+                        kept=kept_small, save_kept=save_kept)
 
     def check_slug(slug: str) -> None:
         if not SLUG_RE.match(slug):
@@ -2551,6 +2630,18 @@ def api():
             return {"status": "running"}
         except Exception as e:  # noqa: BLE001
             return {"status": "failed", "error": str(e)[:2000]}
+
+    def still_running(t: dict | None) -> bool:
+        """Is the job of a training.json running? Modal stops a function after 24 hours at most, so
+        an older one is over, and Modal is not asked about every training there ever was."""
+        if not t:
+            return False
+        try:
+            if datetime.now(timezone.utc) - datetime.fromisoformat(t["started_at"]) > timedelta(hours=25):
+                return False
+        except (KeyError, TypeError, ValueError):
+            pass  # no time was kept: ask
+        return job_state(t["job_id"])["status"] == "running"
 
     @web.get("/v1/manuscripts/{slug}")
     def get_manuscript(slug: str):
@@ -2655,6 +2746,12 @@ def api():
         log(request, "recognize_all", slug=slug, pages=len(pages), commit=True)
         return {"pages": pages, "jobs": jobs}
 
+    def approved_to_train(slug: str, m: dict) -> int:
+        """_approved_train_lines, from the pages' summaries instead of every page (the caller saves
+        the index)."""
+        test = set((m.get("split") or {}).get("test", []))
+        return sum(p["approved_text"] for n, p in page_index.pages(slug, _page_dir(slug)).items() if n not in test)
+
     @web.get("/v1/manuscripts/{slug}/training")
     def training(slug: str):
         """State of "improve the model": the running or last job, its epochs so far,
@@ -2666,7 +2763,9 @@ def api():
         versions = [_read_json(v / "metrics.json") for v in (d / "models").glob("v*")]
         versions = [v for v in versions if v]
         last = max(versions, key=lambda v: int(v["version"][1:]), default=None)
-        out = {"approved_train_lines": _approved_train_lines(slug),
+        approved = approved_to_train(slug, _read_json(d / "manuscript.json", {}))
+        save_page_index()
+        out = {"approved_train_lines": approved,
                "last_trained_lines": last["train_lines"] if last else 0,
                "last_version": last["version"] if last else None,
                "job": None}
@@ -3095,7 +3194,7 @@ def api():
     def _logged_runs(paths, kinds: set[str]) -> list[dict]:
         from maatik_engine import runlog
 
-        return [r for path in paths for r in runlog.read(path)
+        return [r for path in paths for r in runlog.read(path, kept_runs)
                 if r.get("kind") in kinds and r.get("status") in ("ok", "partial") and r.get("estimated_usd") is not None]
 
     def _doubt_estimate(slug: str) -> dict:
@@ -3137,7 +3236,9 @@ def api():
         fresh()
         if actor(request):
             require_admin(request, load_users())
-        return _doubt_estimate(slug)
+        est = _doubt_estimate(slug)
+        save_kept()
+        return est
 
     @web.post("/v1/manuscripts/{slug}/doubt")
     def start_doubt(slug: str, request: Request):
@@ -3483,12 +3584,36 @@ def api():
         volume.commit()
         return {"slug": slug, "name": name}
 
+    # The pages' summaries for the lists, ready to read (maatik_engine/page_index.py).
+    page_index = PageIndex(DATA / "cache" / "page-index.json")
+    # What a shared model would learn from each page (maatik_engine/train_lines.py).
+    train_lines = TrainLines(DATA / "cache" / "train-lines.json", page_index)
+
+    def save_page_index(slugs: set[str] | None = None) -> None:
+        if page_index.save(slugs) | train_lines.save():
+            volume.commit()
+
+    def lines_to_learn(mss: dict[str, dict], slugs: list[str], seconds: float | None = None) -> dict[str, int]:
+        """Lines per manuscript, as shared.collect(skip_test_pages=True) finds them. With `seconds`,
+        what is not counted by then is counted at the next call (a little more until then)."""
+        deadline = time.monotonic() + seconds if seconds is not None else None
+        out = {s: train_lines.count(s, _page_dir(s), set((mss[s].get("split") or {}).get("test", [])), deadline)
+               for s in slugs}
+        save_page_index()
+        return {s: n for s, n in out.items() if n}
+
     @web.get("/v1/manuscripts")
-    def list_manuscripts():
+    def list_manuscripts(progress: bool = False):
+        """Every manuscript. With `progress`, also what its card on the home page shows
+        ("progress": first page, lines, approved, …), so the home page asks once. Right after a
+        change of the rules many pages are summed up again: it stops after PROGRESS_SECONDS with
+        "progress": null for the rest, and goes on from there the next time."""
         from maatik_engine import shared
+        from maatik_engine.page_index import progress as card
 
         fresh()
         root = DATA / "manuscripts"
+        deadline = time.monotonic() + PROGRESS_SECONDS
         out = []
         for d in sorted(root.iterdir()) if root.exists() else []:
             if d.is_dir() and SLUG_RE.match(d.name):
@@ -3496,11 +3621,17 @@ def api():
                 # What a new reading uses when the manuscript has no calibrated model of its own:
                 # "script-<type>:vN", "general:vN", or "base:<model>" (see recognize, model "active").
                 reads_with = shared.fallback(SHARED, m, Path("/nonexistent"), f"base:{DEFAULT_MODEL}")[1]
-                out.append({"slug": d.name, "name": m.get("name"), "active_model": m.get("active_model"),
-                            "reads_with": reads_with,
-                            "script_type": m.get("script_type"), "training_permission": m.get("training_permission", "none"),
-                            "pages": len(list((d / "pages").glob("[0-9][0-9][0-9][0-9].jpg"))),
-                            "numbering": len(m.get("renumbered", []))})
+                row = {"slug": d.name, "name": m.get("name"), "active_model": m.get("active_model"),
+                       "reads_with": reads_with,
+                       "script_type": m.get("script_type"), "training_permission": m.get("training_permission", "none"),
+                       "pages": len(list((d / "pages").glob("[0-9][0-9][0-9][0-9].jpg"))),
+                       "numbering": len(m.get("renumbered", []))}
+                if progress:
+                    pages = page_index.pages(d.name, d / "pages", deadline)
+                    row["progress"] = card(pages) if pages is not None else None
+                out.append(row)
+        if progress:
+            save_page_index({r["slug"] for r in out})
         return out
 
     @web.delete("/v1/manuscripts/{slug}/pages/{page}")
@@ -3663,26 +3794,15 @@ def api():
 
     @web.get("/v1/manuscripts/{slug}/pages")
     def list_pages(slug: str):
-        from maatik_engine.pagejson import poor_lines
-        from maatik_engine.placement import page_report
-
         check(slug, 1)
         fresh()
         m = _read_json(_ms_dir(slug) / "manuscript.json", {})
         labels = m.get("page_labels", {})
         test = set((m.get("split") or {}).get("test", []))
-        out = []
-        for img in sorted(_page_dir(slug).glob("[0-9][0-9][0-9][0-9].jpg")):
-            pg = _read_json(img.with_suffix(".json"))
-            lines = pg["lines"] if pg else []
-            n = int(img.stem)
-            out.append({"page": n, "label": labels.get(str(n)), "test": n in test,
-                        "poor_lines": poor_lines(pg) if pg else False,
-                        "recognized": pg is not None, "lines": len(lines),
-                        "approved": sum(l["status"] == "approved" for l in lines),
-                        # Lines whose text looks like another line's; "off": the split slipped.
-                        "placement": page_report(pg) if pg else None,
-                        "revision": pg["revision"] if pg else None})
+        out = [{"page": n, "label": labels.get(str(n)), "test": n in test,
+                **{k: v for k, v in p.items() if k != "approved_text"}}
+               for n, p in page_index.pages(slug, _page_dir(slug)).items()]
+        save_page_index()
         return out
 
     @web.get("/v1/manuscripts/{slug}/pages/{page}")
@@ -3828,9 +3948,10 @@ def api():
         return {"revision": body["revision"], **({"known_words": known_words} if known_words is not None else {})}
 
     @web.get("/v1/manuscripts/{slug}/pages/{page}/image")
-    def get_image(slug: str, page: int, filter: str = "original"):
+    def get_image(slug: str, page: int, filter: str = "original", size: str = "full"):
         """The scan. With `filter`, a filtered copy made on the fly for reading in the editor:
-        nothing is written, and recognition and training always use the scan itself."""
+        nothing is written, and recognition and training always use the scan itself.
+        With size=read, a lighter copy for the screen (maatik_engine/scancopy.py), made once."""
         from maatik_engine import filters as flt
 
         if filter != "original" and filter not in flt.FILTERS:
@@ -3843,6 +3964,18 @@ def api():
             fresh()
         if not path.exists():
             raise HTTPException(status_code=404, detail="no such page")
+        if filter == "original" and size == "read":
+            from maatik_engine import scancopy
+
+            made = scancopy.read_copy_path(path).exists()
+            try:
+                body = scancopy.make_read_copy(path).read_bytes()
+            except Exception as e:  # noqa: BLE001 - the scan itself is always an answer
+                print(f"read copy failed: {type(e).__name__}")
+            else:
+                if not made:
+                    volume.commit()
+                return Response(body, media_type="image/webp")
         if filter == "original":
             return Response(path.read_bytes(), media_type="image/jpeg")
         import cv2
@@ -3908,9 +4041,9 @@ def api():
         fresh()
         mss = all_manuscripts()
         out = shared.summary(SHARED, mss)
+        lines = lines_to_learn(mss, sorted({s for layer in out["layers"] for s in layer["eligible"]}), seconds=3)
         for layer in out["layers"]:
-            lines = sum(len(tp["lines"]) for *_, tp, _ in shared.collect(DATA / "manuscripts", layer["eligible"], skip_test_pages=True))
-            layer["estimate_all"] = shared.estimate(lines, 6)
+            layer["estimate_all"] = shared.estimate(sum(lines[s] for s in layer["eligible"] if s in lines), 6)
             t = _read_json(SHARED / layer["layer"] / "training.json")
             layer["job"] = dict(t, **job_state(t["job_id"])) if t else None
             if layer["job"] and layer["job"].get("status") == "done":
@@ -3948,12 +4081,12 @@ def api():
         if not (1 <= epochs <= 30):
             raise HTTPException(status_code=400, detail="epochs 1..30")
         hold = [h for h in holdout.split(",") if h]
-        el = shared.eligible(all_manuscripts(), layer)
+        mss = all_manuscripts()
+        el = shared.eligible(mss, layer)
         problem = shared.check_plan(el, hold)
         if problem:
             raise HTTPException(status_code=422, detail=problem)
-        lines = sum(len(tp["lines"]) for *_, tp, _ in shared.collect(DATA / "manuscripts", [s for s in el if s not in hold],
-                                                                   skip_test_pages=True))
+        lines = sum(lines_to_learn(mss, [s for s in el if s not in hold]).values())
         est = shared.estimate(lines, epochs)
         if est["usd"] > 2 and approved_usd < est["usd"]:
             raise HTTPException(status_code=409, detail={"message": f"ההרצה צפויה לעלות כ-{est['usd']}$. צריך לאשר את העלות.",
@@ -4003,12 +4136,18 @@ def api():
         since its last training, start its own "improve the model". With dry_run (the default)
         only says which ones and what it would cost. Admin only (it spends credit); over $2 in
         all it needs confirm_over_2 (CLAUDE.md rule 2)."""
-        from maatik_engine import shared
-
         try:
             body = await request.json()
         except Exception:  # noqa: BLE001 - an empty body is a dry run
             body = {}
+        # Not in the event loop: it reads files and asks Modal, and every other request would wait.
+        from starlette.concurrency import run_in_threadpool
+
+        return await run_in_threadpool(_calibrate_all, body, request)
+
+    def _calibrate_all(body: dict, request: Request) -> dict:
+        from maatik_engine import shared
+
         dry = body.get("dry_run", True) is not False
         if load_users().get(actor(request) or "", {}).get("role") != "admin":
             raise HTTPException(status_code=403, detail="רק מנהל יכול להפעיל אימון לכל כתבי היד")
@@ -4021,10 +4160,10 @@ def api():
             m = _read_json(mf, {})
             versions = [v for v in (_read_json(x / "metrics.json") for x in (d / "models").glob("v*")) if v]
             last = max(versions, key=lambda v: int(v["version"][1:]), default=None)
-            approved = _approved_train_lines(d.name)
+            approved = approved_to_train(d.name, m)
             last_lines = last["train_lines"] if last else 0
             t = _read_json(d / "training.json")
-            running = bool(t) and job_state(t["job_id"])["status"] == "running"
+            running = still_running(t)
             new = approved - last_lines
             why = ("running" if running else "few_lines" if approved < CALIBRATE_ALL_MIN_LINES
                    else "few_new" if new < CALIBRATE_ALL_MIN_NEW else None)
@@ -4033,6 +4172,7 @@ def api():
                          "last_trained_lines": last_lines, "last_version": last["version"] if last else None,
                          "new_lines": new, "will_train": why is None, "why_not": why,
                          "estimated_usd": est["usd"], "estimated_seconds": est["seconds"]})
+        save_page_index()
         chosen = [r for r in rows if r["will_train"]]
         total = round(sum(r["estimated_usd"] for r in chosen), 2)
         out = {"manuscripts": rows, "chosen": len(chosen), "estimated_usd": total,
@@ -4162,7 +4302,7 @@ def api():
             raise HTTPException(status_code=422, detail="השאלה ריקה או ארוכה מדי (עד 1,000 תווים).")
         if not (_page_dir(slug) / f"{page:04d}.json").exists():
             raise HTTPException(status_code=404, detail="העמוד עוד לא זוהה.")
-        spent = asst.month_spent(ASSISTANT_USAGE)
+        spent = asst.month_spent(ASSISTANT_USAGE, kept=kept_small)
         if spent >= asst.CAP_USD:
             raise HTTPException(status_code=409, detail=f"העוזר הגיע לתקרה החודשית ({asst.CAP_USD:.0f}$).")
         conv = body.get("conversation") or None
@@ -4196,10 +4336,23 @@ def api():
         return conv
 
     @web.get("/v1/manuscripts/{slug}/pages/{page}/writer-guess")
-    def get_writer_guess(slug: str, page: int):
-        """Who probably wrote this page (our own writer finder, not an AI service)."""
+    async def get_writer_guess(slug: str, page: int, ask: bool = False):
+        """Who probably wrote this page (our own writer finder, not an AI service): the guess made
+        when the page was read, or null. With `ask` (the owner opened "the page's writer"), a new
+        guess if there is none or something changed: on another machine, without holding the lock."""
+        from starlette.concurrency import run_in_threadpool
+
         check(slug, page)
-        return writer_guess.remote(slug, page)
+
+        def kept():
+            fresh()
+            return _kept_writer_guess(slug, page, current=ask)
+
+        async with one_at_a_time:
+            known = await run_in_threadpool(kept)
+        if known or not ask:
+            return known
+        return await run_in_threadpool(writer_guess.remote, slug, page)
 
     @web.post("/v1/writers/rebuild")
     def rebuild_writers(request: Request):
@@ -4260,7 +4413,7 @@ def api():
             raise HTTPException(status_code=400, detail="טווח בדיקה לא מוכר.")
         groups = _review_scope_pages(slug)
         target = groups[scope]
-        rows = [r for r in runlog.read(ASSISTANT_USAGE)
+        rows = [r for r in runlog.read(ASSISTANT_USAGE, kept_small)
                 if r.get("kind") == "review" and r.get("model") == REVIEW_MODEL
                 and not r.get("error") and float(r.get("usd") or 0) > 0]
         own = [r for r in rows if r.get("slug") == slug]
@@ -4272,7 +4425,7 @@ def api():
         else:
             # no time from the experiment: it ran in bands, not page by page as the site does
             usd_per_page, sec_per_page, basis = REVIEW_EXPERIMENT_USD_PER_PAGE, None, "experiment"
-        month_usd = asst.month_spent(ASSISTANT_USAGE)
+        month_usd = asst.month_spent(ASSISTANT_USAGE, kept=kept_small)
         remaining_usd = round(max(0.0, asst.CAP_USD - month_usd), 4)
         est_usd = round(usd_per_page * len(target), 2) if usd_per_page is not None else None
         est_minutes = round((sec_per_page * len(target)) / REVIEW_BATCH_CHUNK / 60.0, 1) if sec_per_page is not None and target else None
@@ -4331,7 +4484,7 @@ def api():
         cur = _review_batch_status(slug)
         if cur and cur.get("status") == "running":
             raise HTTPException(status_code=409, detail="בדיקת AI על כתב היד הזה כבר רצה כרגע.")
-        if asst.month_spent(ASSISTANT_USAGE) >= asst.CAP_USD:
+        if asst.month_spent(ASSISTANT_USAGE, kept=kept_small) >= asst.CAP_USD:
             raise HTTPException(status_code=409, detail=f"הגעת לתקרה החודשית של Claude ({asst.CAP_USD:.0f}$).")
         try:
             body = await request.json()
@@ -4375,7 +4528,7 @@ def api():
         name = require_user(request, load_users())
         if not (_page_dir(slug) / f"{page:04d}.json").exists():
             raise HTTPException(status_code=404, detail="העמוד עוד לא זוהה.")
-        if asst.month_spent(ASSISTANT_USAGE) >= asst.CAP_USD:
+        if asst.month_spent(ASSISTANT_USAGE, kept=kept_small) >= asst.CAP_USD:
             raise HTTPException(status_code=409, detail=f"הגעת לתקרה החודשית של בדיקות ה-AI ({asst.CAP_USD:.0f}$).")
         call = review_page.spawn(slug, page, name)
         log(request, "ai_review", slug=slug, page=page)
@@ -4429,7 +4582,8 @@ def api():
         from maatik_engine import assistant as asst
 
         fresh()
-        rep = asst.usage_report(ASSISTANT_USAGE, max(1, min(days, 366)))
+        rep = asst.usage_report(ASSISTANT_USAGE, max(1, min(days, 366)), kept=kept_small)
+        save_kept()
         for slug, row in rep["by_manuscript"].items():
             row["name"] = (_read_json(_ms_dir(slug) / "manuscript.json", {}) or {}).get("name") if SLUG_RE.match(slug) else None
         return rep

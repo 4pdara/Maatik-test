@@ -4,14 +4,16 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ListChecks, ScanLine, ScanSearch, Sparkles, Check, CheckCheck, ClipboardPaste, Eraser, PenLine, ChevronLeft, ChevronRight, CircleHelp, Combine, Crop, ListOrdered, CircleDashed, Download, Eye, FileText, Keyboard, Plus, Scissors, Search, SkipBack, Strikethrough, Trash2, ZoomIn, ZoomOut, Undo2 } from "lucide-react";
 import { PAGE_OFF_LINES, PAGE_OFF_SHARE, suspectPlacement } from "@/lib/placement";
-import { addToDictionary, cutAndReadLines, decideReview, EngineError, getPage, getReview, imageUrl, markTranscription, newLineId, pastePageTranscription, readSideways, realignPage, recognizePage, rereadLineBox, savePage, waitForJob, type AssistantAction, type Review } from "@/lib/api";
+import { addToDictionary, cutAndReadLines, decideReview, EngineError, getManuscript, getPage, getPages, getReview, imageUrl, lightImageUrl, markTranscription, newLineId, pastePageTranscription, readSideways, realignPage, recognizePage, rereadLineBox, savePage, waitForJob, type AssistantAction, type Review } from "@/lib/api";
+import { bringPage, forgetPage, keepPage, keptPage } from "@/lib/page-ahead";
+import { broughtBefore, useAhead } from "./AheadLink";
 import { afterTheirLine, hasTwoColumns, gutterX, isTwoColumns, pagesOfScan, addArea, clampPoint, columnGaps, columnOrder, inColumnOrder, movedBaselineEnd, removeArea, slantedFrame, columnKinds, drawnLine, lineBox, mergedGeometry, readingPair, splitGeometry, splitText, windowGroups } from "@/lib/geometry";
 import { alignScanToRow, useScrollSync } from "@/lib/scroll-sync";
 import type { Line, Manuscript, Page, PageSummary, Point, Region, TextMarkKind } from "@/lib/types";
 import { carryMarks, joinMarks, pieceMarks, toggleMark, TEXT_MARK_LABEL } from "@/lib/textmarks";
 import { DoubtContext, dictionaryOnly, firstDoubtSpan, formOf, spanBox, wordMarks, type AiApplied, type AiSuggestion, type DoubtMap } from "./doubt";
 import { ScanView, boxOf, quadFrom, quadOf, type Quad } from "./ScanView";
-import { StripScan, useLoadedImage } from "./StripView";
+import { StripScan, useScan } from "./StripView";
 import { ToolBelt, ToolStrip, useBars, useToolbox, type Tool, type ToolGroup } from "./Toolbox";
 import { LAST_KEY } from "./MobileNav";
 import { Sheet } from "./MobileMenu";
@@ -40,10 +42,16 @@ type Mode = "strip" | "side";
 const OUTSIDE_TEXT: Region[] = ["heading", "folio", "catchword", "decoration"];
 const sortLines = (ls: Line[]) => [...ls].sort((a, b) => a.order - b.order).map((l, i) => ({ ...l, order: i }));
 
-export function Editor({ slug, pageNo, manuscript, pages, user }: {
+/** Whether an editor was opened in this tab before: the first one comes straight from the server,
+ *  a later one may have been brought ahead a few minutes ago. */
+let openedBefore = false;
+
+export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   slug: string; pageNo: number; manuscript: Manuscript; pages: PageSummary[]; user?: BarUser | null;
 }) {
   const [page, setPage] = useState<Page | null>(null);
+  // The manuscript's pages (what is approved, for the strip of pages): as sent, then as they are now.
+  const [pages, setPages] = useState(pagesAsSent);
   // The words of the dictionary seen on this page (and those added here): never marked.
   const [known, setKnown] = useState<Set<string>>(() => new Set());
   // The AI review of this page (its last check): the corrections still offered are marked in
@@ -52,9 +60,10 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
   useEffect(() => {
     let alive = true;
     setAiReview(null);
-    getReview(slug, pageNo).then((r) => { if (alive) setAiReview(r); }).catch(() => { /* no check yet */ });
+    // After the text: the engine answers one request at a time, and the text and the scan come first.
+    if (page) getReview(slug, pageNo).then((r) => { if (alive) setAiReview(r); }).catch(() => { /* no check yet */ });
     return () => { alive = false; };
-  }, [slug, pageNo]);
+  }, [slug, pageNo, !page]); // eslint-disable-line react-hooks/exhaustive-deps
   // Still offered (a doubt among them is marked amber), and taken (a soft highlight with what was
   // there and why: the owner, 22.12.2026).
   const [aiMap, appliedMap] = useMemo(() => {
@@ -171,34 +180,53 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
 
   useEffect(() => {
     let cancelled = false;
+    const which = { slug, page: pageNo, numbering: manuscript.numbering };
+    const show = (p: Page) => {
+      p = { ...p, lines: sortLines(p.lines) };
+      let restored = false;
+      try {
+        const raw = localStorage.getItem(draftKey);
+        if (raw) {
+          const d = JSON.parse(raw) as { revision: number; lines: Line[] };
+          if (d.revision === p.revision) { p.lines = d.lines; restored = true; dirty.current = true; }
+          else localStorage.removeItem(draftKey);
+        }
+      } catch { /* no storage */ }
+      pageRef.current = p;
+      setPage(p);
+      setKnown(new Set(p.known_words ?? []));
+      const asked = new URLSearchParams(location.search).get("line");
+      const first = p.lines.find((l) => l.id === asked)
+        ?? p.lines.find((l) => l.status !== "approved" && !OUTSIDE_TEXT.includes(l.region))
+        ?? p.lines.find((l) => l.status !== "approved") ?? p.lines[0];
+      setActiveId(first?.id ?? null);
+      if (restored) { toast.show("שוחזרו שינויים שלא נשמרו בפעם הקודמת. שומר אותם עכשיו."); scheduleSave(0); }
+    };
+    // A page brought ahead or left a moment ago is shown at once, and asked for again. Not when
+    // there are unsaved changes in the browser: those are matched to the page as the engine has it.
+    let early: Page | null = null;
+    try { if (!localStorage.getItem(draftKey)) early = keptPage(which); } catch { /* no storage */ }
+    if (early) show(early);
     (async () => {
       try {
         const p = await getPage(slug, pageNo);
         if (cancelled) return;
-        p.lines = sortLines(p.lines);
-        let restored = false;
-        try {
-          const raw = localStorage.getItem(draftKey);
-          if (raw) {
-            const d = JSON.parse(raw) as { revision: number; lines: Line[] };
-            if (d.revision === p.revision) { p.lines = d.lines; restored = true; dirty.current = true; }
-            else localStorage.removeItem(draftKey);
-          }
-        } catch { /* no storage */ }
-        pageRef.current = p;
-        setPage(p);
-        setKnown(new Set(p.known_words ?? []));
-        const asked = new URLSearchParams(location.search).get("line");
-        const first = p.lines.find((l) => l.id === asked)
-          ?? p.lines.find((l) => l.status !== "approved" && !OUTSIDE_TEXT.includes(l.region))
-          ?? p.lines.find((l) => l.status !== "approved") ?? p.lines[0];
-        setActiveId(first?.id ?? null);
-        if (restored) { toast.show("שוחזרו שינויים שלא נשמרו בפעם הקודמת. שומר אותם עכשיו."); scheduleSave(0); }
+        if (!early) { show(p); return; }
+        // Changed elsewhere since: shown, unless the person already works on the page (then the
+        // save says so, as for any page changed in two places).
+        if (p.revision !== pageRef.current?.revision && !dirty.current && !inFlight.current && !holdSave.current
+            && pageRef.current?.revision === early.revision) show(p);
+        else if (p.revision === pageRef.current?.revision) setKnown((k) => new Set([...k, ...(p.known_words ?? [])]));
       } catch (e) {
-        if (!cancelled) setLoadError((e as Error).message);
+        if (!cancelled && !early) setLoadError((e as Error).message);
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      // Kept for coming back, only as it was saved.
+      if (pageRef.current && !dirty.current && !inFlight.current) keepPage(which, pageRef.current);
+      else forgetPage(which);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, pageNo]);
 
@@ -711,18 +739,25 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
   const [writerOpen, setWriterOpen] = useState(false);
   const [writerDraft, setWriterDraft] = useState("");
   const pageWriter = pageWriters[String(pageNo)] ?? null;
-  // Our writer finder's guess for this page (writers.py; not an AI service), asked for when the
-  // page has no writer, or when the owner opens "the page's writer".
+  // Our writer finder's guess for this page (writers.py; not an AI service), made once when the
+  // page is read. Opening a page only shows it; a new guess is made only when the owner opens
+  // "the page's writer" (the owner, 22.12.2026).
   type WriterGuess = { writer: string | null; closeness: "very" | "close" | "unknown" | "none"; note?: string;
     candidates: { writer: string; distance: number }[]; known_writers?: number };
   const [guessW, setGuessW] = useState<WriterGuess | null>(null);
-  const askGuess = useCallback(async () => {
+  const [guessing, setGuessing] = useState(false);
+  const guessPage = useRef(pageNo);
+  guessPage.current = pageNo;
+  const askGuess = useCallback(async (anew: boolean) => {
+    if (anew) setGuessing(true);
     try {
-      const r = await fetch(`/api/engine/v1/manuscripts/${slug}/pages/${pageNo}/writer-guess`);
-      if (r.ok) setGuessW(await r.json());
+      const r = await fetch(`/api/engine/v1/manuscripts/${slug}/pages/${pageNo}/writer-guess${anew ? "?ask=true" : ""}`);
+      const g = r.ok ? await r.json() : null;
+      if (g && guessPage.current === pageNo) setGuessW(g);  // not the guess of a page left meanwhile
     } catch { /* no guess, nothing shown */ }
+    if (anew && guessPage.current === pageNo) setGuessing(false);
   }, [slug, pageNo]);
-  useEffect(() => { setGuessW(null); if (!pageWriters[String(pageNo)] && !manuscript.writer) void askGuess(); }, [pageNo]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setGuessW(null); setGuessing(false); }, [pageNo]);
   async function saveWriter(name: string) {
     const r = await fetch(`/api/engine/v1/manuscripts/${slug}/meta`, { method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ page_writers: { [String(pageNo)]: name } }) });
@@ -1321,7 +1356,35 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
   // 15.12.2026: line facing line there is much nicer than the line view, and two were confusing).
   useEffect(() => { if (wide && mode !== "side") setMode("side"); }, [wide, mode]);
 
-  const scanImg = useLoadedImage(scanSrc);
+  const { scan: scanImg, src: shownSrc } = useScan(scanSrc, view === "original" ? lightImageUrl(slug, pageNo, manuscript.numbering) : null, page?.image ?? null);
+  // What can wait asks the engine only once the scan is here (22.12.2026): the kept guess of the
+  // writer; the manuscript's pages again, when this screen was brought ahead; and the pages beside
+  // this one (screen, text, the light copy of the scan), so that moving to them does not wait.
+  const scanHere = scanImg !== null;
+  const ahead = useAhead();
+  useEffect(() => {
+    if (!scanHere) return;
+    let alive = true;
+    const t = setTimeout(async () => {
+      if (!pageWriters[String(pageNo)] && !manuscript.writer && !guessW) void askGuess(false);
+      const saving = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+      for (const n of saving ? [] : [nextPage, prevPage]) {
+        if (n === null || !alive) continue;
+        ahead(`/m/${slug}/p/${n}`);
+        if (view === "original") new Image().src = lightImageUrl(slug, n, manuscript.numbering);
+        await bringPage({ slug, page: n, numbering: manuscript.numbering });
+      }
+      if (alive && !saving) ahead(`/m/${slug}`);
+      if (alive && (openedBefore || broughtBefore(`/m/${slug}/p/${pageNo}`, 0))) {
+        try {
+          const [ms, list] = await Promise.all([getManuscript(slug), getPages(slug)]);
+          if (alive) { setPages(list.filter((p) => p.recognized)); setPageWriters(ms.page_writers ?? {}); setSpanMarks(ms.transcription_marks ?? {}); }
+        } catch { /* as sent */ }
+      }
+      openedBefore = true;
+    }, 300);
+    return () => { alive = false; clearTimeout(t); };
+  }, [scanHere, pageNo]); // eslint-disable-line react-hooks/exhaustive-deps
   // "The page and the scan" opens as the whole page beside the whole scan (what its name says).
   // "Line facing line" is a choice beside it, remembered. A new key, so the old default (line
   // facing line, 13.12) does not stay with people who never chose it.
@@ -1395,7 +1458,7 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
         hint: "השורות לא בסדר הקריאה: מהשורה הנוכחית, לוחצים על הבאות לפי הסדר הנכון (את נקודת ההתחלה אפשר לשנות בסרגל)." },
     { id: "writer", label: pageWriter ?? manuscript.writer ? `כותב העמוד: ${pageWriter ?? manuscript.writer}`
         : guessW?.writer ? `כותב משוער: ${guessW.writer}` : "כותב העמוד: לא ידוע", icon: <PenLine {...T} />,
-      onClick: () => { setWriterDraft(pageWriter ?? manuscript.writer ?? guessW?.writer ?? ""); setWriterOpen(true); if (!guessW) void askGuess(); },
+      onClick: () => { setWriterDraft(pageWriter ?? manuscript.writer ?? guessW?.writer ?? ""); setWriterOpen(true); void askGuess(true); },
       hint: "מי כתב את העמוד הזה. כשבכתב היד יש כמה כותבים (אגרות, מסמכים), קובעים לכל עמוד. ממנו המודל לומד לזהות כותבים." },
       { id: "search", label: "חיפוש והחלפה", icon: <Search {...T} />, onClick: openSearch,
         hint: "מחפשים מילה בכל כתב היד ומחליפים אותה (Alt+F)." },
@@ -1614,7 +1677,7 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
             {windowsBanner}
             {active ? (
               <>
-                <StripScan src={scanSrc} lines={lines} index={idx} onGo={go} marks={showMarks} onMarks={changeMarks}>
+                <StripScan img={scanImg} lines={lines} index={idx} onGo={go} marks={showMarks} onMarks={changeMarks}>
                   <LineField {...fieldProps} size={fsize} onSize={changeFsize} />
                 </StripScan>
                 <LineActions {...actionProps} fixedBar onNext={() => go(idx + 1)} slim={wide || bars}
@@ -1638,7 +1701,7 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
           <PagePanel tab={panelTab} onTab={setPanelTab} tools={wide ? (confirmPage ? pageTools : null) : pageTools} approved={approved} total={lines.length}
                      text={<PageText lines={lines} activeId={activeId} onPick={pickLine} />}
                      scan={<div className="flex h-[70dvh] min-h-[420px] flex-col">
-                       <ScanView src={scanSrc} width={page.image.width} height={page.image.height} lines={lines}
+                       <ScanView src={shownSrc} width={page.image.width} height={page.image.height} lines={lines}
                                  activeId={activeId} zoom={1} showOrder={showOrder} ordSize={ordSize} marks={showMarks} drawing={null}
                                  onPick={pickLine} onPoint={() => {}} />
                      </div>} />
@@ -1682,7 +1745,7 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
               </span>
             </div>
             {toolBanners}
-            <ScanView src={scanSrc} width={page.image.width} height={page.image.height} lines={lines}
+            <ScanView src={shownSrc} width={page.image.width} height={page.image.height} lines={lines}
                       activeId={activeId} zoom={zoom} onZoom={changeZoom} showOrder={showOrder || tool === "order"} ordSize={ordSize} marks={showMarks} drawing={drawing ?? (tool === "split" ? [] : null)} frameRef={scanBox}
                       follow={false}
                       onPick={pickLine} onPoint={(pt) => (tool === "split" ? splitAt(pt) : addPoint(pt))}
@@ -1872,6 +1935,7 @@ export function Editor({ slug, pageNo, manuscript, pages, user }: {
           <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); void saveWriter(writerDraft); }}>
             <input className="field text-[18px]" autoFocus value={writerDraft} maxLength={200} onChange={(e) => setWriterDraft(e.target.value)}
                    placeholder="למשל: ר' יוסף בירדוגו" aria-label="שם הכותב" />
+            {guessing && !guessW && <p className="m-0 text-muted" role="status">בודק למי הכתב דומה…</p>}
             {guessW && (
               <div className={`alert ${guessW.writer ? "alert-info" : ""} grid gap-1.5`}>
                 {guessW.writer ? (

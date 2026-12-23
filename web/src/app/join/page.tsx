@@ -1,3 +1,4 @@
+import { Brand } from "@/components/Logo";
 import { engineFetch } from "@/lib/engine-server";
 import { PasswordField } from "../login/PasswordField";
 
@@ -30,7 +31,7 @@ export default async function Join({ searchParams }: {
     <main className="gutter grid min-h-dvh place-items-center py-10">
       <div className="grid w-full max-w-[400px] gap-5">
         <div className="grid gap-1">
-          <span className="font-text text-[26px] font-bold leading-8">מעתיק</span>
+          <Brand />
           <h1 className="title m-0">הרשמה</h1>
         </div>
         {problem && <p className="m-0 text-danger" role="alert">{problem}</p>}

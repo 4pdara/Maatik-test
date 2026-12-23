@@ -9,7 +9,7 @@ import { DoubtRun } from "@/components/DoubtRun";
 import { PageGrid } from "@/components/PageGrid";
 import { currentUser } from "@/lib/auth-server";
 import { canRunCostly } from "@/lib/roles";
-import { engineFetch, engineJson } from "@/lib/engine-server";
+import { SCREEN_WAIT_MS, engineFetch, engineJson } from "@/lib/engine-server";
 import type { Manuscript, Models, PageSummary } from "@/lib/types";
 import type { ImportReport } from "@/components/TranscriptionImport";
 import { calibratedName } from "@/lib/modelName";
@@ -17,7 +17,7 @@ import { calibratedName } from "@/lib/modelName";
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
 
 async function optional<T>(path: string): Promise<T | null> {
-  try { const r = await engineFetch(path, {}); return r.ok ? ((await r.json()) as T) : null; } catch { return null; }
+  try { const r = await engineFetch(path, { signal: AbortSignal.timeout(SCREEN_WAIT_MS) }); return r.ok ? ((await r.json()) as T) : null; } catch { return null; }
 }
 
 export const dynamic = "force-dynamic";
@@ -29,6 +29,13 @@ export default async function ManuscriptPage({ params }: { params: Promise<{ slu
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug)) notFound();
   const user = await currentUser();
   if (!user) return <SignInAgain />;
+  const asked = Date.now();
+  // All asked together: each round to the engine crosses the ocean (22.12.2026).
+  const rest = Promise.all([
+    optional<ImportReport>(`/v1/manuscripts/${slug}/transcription`),
+    optional<Models>(`/v1/manuscripts/${slug}/models`),
+    optional<{ words: number; wrong: number; wrong_marked: number; marked: number; high: number; high_wrong: number; pages_with_marks: number }>(`/v1/manuscripts/${slug}/doubt-stats`),
+  ]);
   let ms: Manuscript, pages: PageSummary[];
   try {
     [ms, pages] = await Promise.all([
@@ -43,11 +50,7 @@ export default async function ManuscriptPage({ params }: { params: Promise<{ slu
       </>
     );
   }
-  const [imported, models, doubtStats] = await Promise.all([
-    optional<ImportReport>(`/v1/manuscripts/${slug}/transcription`),
-    optional<Models>(`/v1/manuscripts/${slug}/models`),
-    optional<{ words: number; wrong: number; wrong_marked: number; marked: number; high: number; high_wrong: number; pages_with_marks: number }>(`/v1/manuscripts/${slug}/doubt-stats`),
-  ]);
+  const [imported, models, doubtStats] = await rest;
   const active = models?.versions.find((v) => v.version === models.active_model) ?? null;
   const total = pages.reduce((a, p) => a + p.lines, 0);
   const approved = pages.reduce((a, p) => a + p.approved, 0);
@@ -68,7 +71,7 @@ export default async function ManuscriptPage({ params }: { params: Promise<{ slu
                 <a className="btn" href={`/m/${slug}/learning`}>מה ה-AI למד על כתב היד</a>
                 {canRunCostly(user.role) && <DoubtRun slug={slug} pages={pages.filter((p) => p.recognized).length} />}
               </>} />
-      <FreshOnReturn id={`ms:${slug}`} />
+      <FreshOnReturn id={`ms:${slug}`} at={asked} next={[...(next ? [`/m/${slug}/p/${next.page}`] : []), "/"]} />
       <main className="gutter grid gap-6 py-8 phone:py-5">
         <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
           <div className="grid gap-1">

@@ -219,13 +219,13 @@ def month_key(now: datetime | None = None) -> str:
     return (now or datetime.now(timezone.utc)).strftime("%Y-%m")
 
 
-def month_spent(usage: Path, now: datetime | None = None) -> float:
+def month_spent(usage: Path, now: datetime | None = None, kept=None) -> float:
     """What the assistant cost this calendar month (UTC), from its usage log (runlog: the old
     file and a file per new record, so parallel calls do not lose one another's cost)."""
     from . import runlog
 
     key, total = month_key(now), 0.0
-    for r in runlog.read(usage):
+    for r in runlog.read(usage, kept):
         if str(r.get("at", "")).startswith(key):
             total += float(r.get("usd") or 0)
     return round(total, 4)
@@ -378,7 +378,7 @@ def ask(question: str, page: dict, image: Path, manuscript: dict | None = None, 
     return clean_reply(reply, len(page.get("lines", [])), pages, left_out), use
 
 
-def usage_report(usage: Path, days: int = 30, now: datetime | None = None) -> dict:
+def usage_report(usage: Path, days: int = 30, now: datetime | None = None, kept=None) -> dict:
     """The assistant's use for the statistics screen: this month against the cap, the chosen
     period (requests, cost, errors, by person and by manuscript), each of the last six months,
     and the latest requests."""
@@ -388,7 +388,7 @@ def usage_report(usage: Path, days: int = 30, now: datetime | None = None) -> di
     from . import runlog
 
     rows = []
-    for r in runlog.read(usage):
+    for r in runlog.read(usage, kept):
         try:
             r["_at"] = datetime.fromisoformat(r["at"])
         except (ValueError, KeyError, TypeError):
@@ -412,7 +412,7 @@ def usage_report(usage: Path, days: int = 30, now: datetime | None = None) -> di
         y, m = (y, m - 1) if m > 1 else (y - 1, 12)
     recent = [{k: r.get(k) for k in ("at", "slug", "page", "by", "usd", "seconds")} | {"failed": bool(r.get("error"))}
               for r in sorted(rows, key=lambda r: r["_at"], reverse=True)[:15]]
-    return {"month_usd": month_spent(usage, now), "cap_usd": CAP_USD, "days": days,
+    return {"month_usd": month_spent(usage, now, kept), "cap_usd": CAP_USD, "days": days,
             "period": {"requests": len(period), "usd": round(sum(float(r.get("usd") or 0) for r in period), 4),
                        "failed": sum(bool(r.get("error")) for r in period),
                        "seconds_avg": round(sum(float(r.get("seconds") or 0) for r in period) / len(period), 1) if period else None},

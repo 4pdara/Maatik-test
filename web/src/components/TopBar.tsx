@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import { Logo } from "./Logo";
 import { MobileMenu } from "./MobileMenu";
 
 export interface BarUser { display_name: string; role: string }
@@ -20,7 +21,7 @@ export function TopBar({ crumbs, children, user: _user, title, subtitle, back, i
     <>
       <header className={`gutter sticky top-0 z-20 flex min-h-[64px] flex-wrap items-center gap-x-5 gap-y-2 border-b border-line bg-paper py-2.5 phone:hidden${empty ? " nobars:hidden" : ""}`}>
         {/* The rail carries the name on a computer; an upright tablet (bottom bar) shows it here. */}
-        <Link href="/" className="font-text text-[24px] font-bold leading-8 text-ink no-underline nobars:hidden">מעתיק</Link>
+        <Link href="/" className="flex items-center gap-2.5 font-text text-[24px] font-bold leading-8 text-ink no-underline nobars:hidden"><Logo size={32} />מעתיק</Link>
         {/* One pattern on every secondary screen: back, then where you are (crumbs). The screen's
             title is its own heading below, once; `title` is for the phone's header only. */}
         {back && <Link href={back} className="btn btn-quiet btn-icon -ms-2" aria-label="חזרה" title="חזרה"><ArrowRight size={20} strokeWidth={1.5} aria-hidden="true" /></Link>}
@@ -31,7 +32,7 @@ export function TopBar({ crumbs, children, user: _user, title, subtitle, back, i
       <header className="mhead desk:hidden">
         {back
           ? <Link href={back} className="mhead-btn" aria-label="חזרה"><ArrowRight size={22} strokeWidth={1.5} aria-hidden="true" /></Link>
-          : <Link href="/" className="mhead-brand" aria-label="מעתיק, לכתבי היד">מעתיק</Link>}
+          : <Link href="/" className="mhead-brand" aria-label="מעתיק, לכתבי היד"><Logo size={30} />מעתיק</Link>}
         <div className="mhead-title">
           {title ? <b>{title}</b> : null}
           {subtitle ? <small>{subtitle}</small> : null}

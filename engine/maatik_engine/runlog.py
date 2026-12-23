@@ -15,6 +15,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .kept_files import KeptFiles
+
 
 def records_dir(log: Path) -> Path:
     return log.parent / "runs.d" if log.name == "runs.jsonl" else log.parent / (log.stem + ".d")
@@ -30,9 +32,9 @@ def write(log: Path, record: dict) -> Path:
     return path
 
 
-def read(log: Path) -> list[dict]:
+def read(log: Path, kept: KeptFiles | None = None) -> list[dict]:
     """The old file's records, then the new ones by time. Lines or files that are not JSON are
-    skipped."""
+    skipped. With `kept`, only records not seen before are opened."""
     out: list[dict] = []
     try:
         for line in log.read_text(encoding="utf-8").splitlines():
@@ -43,7 +45,10 @@ def read(log: Path) -> list[dict]:
     except OSError:
         pass
     d = records_dir(log)
-    if d.is_dir():
+    if d.is_dir() and kept:
+        # Copies: some readers add to a record.
+        out += [dict(r) for r in kept.read(sorted(d.glob("*.json")), json.loads) if isinstance(r, dict)]
+    elif d.is_dir():
         for f in sorted(d.glob("*.json")):
             try:
                 out.append(json.loads(f.read_text(encoding="utf-8")))
