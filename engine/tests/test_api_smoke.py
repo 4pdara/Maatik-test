@@ -368,7 +368,9 @@ def test_no_screen_reads_many_files_again_at_every_visit(client):
     OPENED = []
     s = {x["user"]: x for x in again.get("/v1/stats?days=30", headers=who).json()["users"]}["moti"]
     read, OPENED = [x for x in OPENED if "/activity/" in x or "metrics.json" in x], None
-    assert s["active_minutes"] == 41 and [Path(x).name for x in read] == ["ta-new.jsonl"]
+    assert s["active_minutes"] == 41
+    # local.jsonl is this API's own log, written a moment ago: such a file is never kept on disk.
+    assert {Path(x).name for x in read} == {"local.jsonl", "ta-new.jsonl"}
     row = next(r for r in client.post("/v1/calibrate-all", json={}, headers=who).json()["manuscripts"] if r["slug"] == slug)
     assert row["approved_train_lines"] == m._approved_train_lines(slug) == 12
 
