@@ -274,7 +274,7 @@ class H(BaseHTTPRequestHandler):
                    "by_kind": {"abbreviation_mark": {"hidden": 1}, "one_letter_swap": {"blocked": 1, "ai_changed": 1}}}
             run = {"run": "demo-20261222T000000Z", "model": "gemini-4-neon, חשיבה low", "after": {"cer": 0.03, "wer": 0.3, "lines": 1},
                    "verdicts": {"right": 1}, "usd": 0.05, "answered_lines": 1, "label": "Neon, חשיבה low, כללים v1", "residual": res}
-            line = {"page": 1, "line_id": "l_000000000002", "order": 3, "box": [120, 460, 1480, 540], "page_size": [W, H],
+            line = {"page": 1, "line_id": "l_000000000002", "order": 3, "box": [120, 460, 1480, 540], "page_size": [1600, 900],
                     "approved": TEXTS[2], "engine": TEXTS[2], "ai": {"neon_low": {"text": TEXTS[2], "fixes": [], "doubts": [],
                     "residual": [{"got": "שנדרו", "want": "שנדרי", "words": 1, "class": "hidden", "kind": "one_letter_swap", "gate": None}]}}}
             return self.send(200, {"slug": "demo", "name": "כתב יד לבדיקה", "set": "calib", "label": "קריאה של המודל המכויל",
