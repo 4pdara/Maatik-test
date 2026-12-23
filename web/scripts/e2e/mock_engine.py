@@ -319,6 +319,19 @@ class H(BaseHTTPRequestHandler):
         return self.send(404, {"detail": "mock: " + p})
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        # Running the AI check of page 1 (23.12.2026): one new offer on line 4, put into the line at
+        # once as the engine does (review.auto_apply), and the page's revision goes up.
+        if self.path == "/v1/manuscripts/demo/pages/1/review" and REVIEW:
+            from maatik_engine import review as _rv
+            import time
+            _l4 = PAGE["lines"][3]
+            if not any(i["id"] == "r9" for i in REVIEW["items"]):
+                REVIEW["items"].append({"id": "r9", "line_id": _l4["id"], "line_no": 4, "from": "וסלחת", "to": "וסלחתה", "kind": "missing",
+                                        "kind_label": "אות חסרה", "why": "ה בסוף המילה", "mechanical": False, "status": "suggested", "approved_line": False})
+            if _rv.auto_apply(REVIEW, PAGE): PAGE["revision"] += 1
+            REVIEW["revision"] = PAGE["revision"]
+            JOBS["fc-review"] = {"t": time.time(), "result": {"review": REVIEW, "usd": 0.05, "month_usd": 0.5, "cap_usd": 50}}
+            return self.send(200, {"job_id": "fc-review"})
         # The owner's choices on the AI check of page 1, as the engine makes them (review.decide).
         if self.path == "/v1/manuscripts/demo/pages/1/review/decide" and REVIEW:
             from maatik_engine import review as _rv

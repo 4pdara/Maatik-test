@@ -159,6 +159,24 @@ async function run(width, height, label) {
   check(pop2Text.includes("שנדרו") && pop2Text.includes("בטל"), `${label}: a tap on the AI's change opens a box with what was there and undo`);
   check(await page.getByRole("button", { name: /בטל את כל 2 השינויים של ה-AI בשורה/ }).count() > 0, `${label}: undo every AI change of the line is offered`);
   if (label === "390") {
+    // Running the check (23.12.2026: "הוא לא מכניס את התיקונים של ה-AI לתוך השורות"): the offer it
+    // puts into a line is in the editor's text at once, framed, without a reload.
+    await page.evaluate(() => { localStorage.setItem("maatik-side-view", "lines"); });
+    const openCheck = page.getByRole("button", { name: /בדיקת AI/ }).filter({ visible: true }).first();
+    await openCheck.click();
+    const dlg = page.getByRole("dialog").filter({ hasText: "בדיקת" }).first();
+    await dlg.getByRole("button", { name: /^(בדוק|הרץ|בדיקה חדשה|בדוק שוב|בדוק את העמוד)/ }).first().click().catch(() => {});
+    await page.waitForTimeout(4500);
+    const dlgText = await dlg.innerText().catch(() => "");
+    check(dlgText.includes("נכנסו לשורות"), `${label}: after the check, it says the AI's corrections went into the lines`);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(500);
+    const rowText = await row(L4).innerText().catch(() => "");
+    check(rowText.includes("וסלחתה"), `${label}: the AI's correction is in the line at once, no reload (וסלחתה)`);
+    check(await row(L4).locator(".ai-applied", { hasText: "וסלחתה" }).count() > 0, `${label}: and framed as the AI's change`);
+    await row(L3).locator("button").first().click().catch(() => {});
+    await page.waitForTimeout(500);
+    await tapAt("שנדרי");
     // the last run: undo for real (the mock's state is shared by both runs)
     await pop2.getByRole("button", { name: "בטל" }).click();
     await page.waitForTimeout(1500);

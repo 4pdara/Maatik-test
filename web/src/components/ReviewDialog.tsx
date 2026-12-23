@@ -60,9 +60,14 @@ export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, aft
       show(r.review);
       const clear = clearOnes(r.review);
       setPicked(clear);
+      // The AI's offers went into the lines on the engine (23.12.2026: "להכניס מיד עם ביטול"): the
+      // editor loads the page again, or it would go on showing (and saving over) the text before.
+      const auto = r.review.items.filter((i) => i.status === "auto").length;
+      if (auto) await afterChange();
       const n = r.review.items.filter((i) => i.status === "suggested").length;
       setMsg({ ok: true, text: `הבדיקה הסתיימה. עלתה ${((r.usd ?? 0) * 100).toFixed(1)} סנט; החודש ${(r.month_usd ?? 0).toFixed(2)}$ מתוך ${(r.cap_usd ?? 50).toFixed(0)}$.`
-        + (n ? ` ${n} תיקונים מחכים לאישור${clear.size ? `, ${clear.size} מהם ברורים וכבר מסומנים` : ""}. שום דבר לא נכנס לעמוד עדיין.` : "") });
+        + (auto ? ` ${auto} תיקונים של ה-AI נכנסו לשורות, ואפשר לבטל כל אחד בהקשה על המילה.` : "")
+        + (n ? ` ${n} ספקות מחכים להחלטה${clear.size ? `, ${clear.size} מהם כבר מסומנים` : ""}.` : "") });
     } catch (e) {
       setMsg({ ok: false, text: (e as Error).message });
     } finally {
@@ -127,10 +132,9 @@ export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, aft
     <Modal title={`בדיקת AI לעמוד ${pageNo}`} full onClose={() => { if (!busy || busy === "load") onClose(); }}>
       <p className="m-0 text-[14px] leading-5 text-muted">
         ה-AI (Gemini Neon, חשיבה נמוכה) בודק כל שורה מול הסריקה, עם הכללים שלך ועם מה שלמד מהשורות שאישרת בכתב היד הזה.
-        {" "}<b className="text-ink">שום תיקון לא נכנס לעמוד לפני שמאשרים אותו.</b> לכל תיקון רואים את המילה בסריקה,
-        מה המודל קרא ומה ה-AI קורא שם, ומתחת את כל השורה. תיקון ברור (אותן אותיות, רק רווח או גרשיים זזים) כבר מסומן.
-        תיקון שבדיקה בקוד עצרה מוצג כ&quot;ספק&quot; עם הסיבה; ספק שבו המנוע מוצא שהתיקון לא מתאים לתמונה מגיע מסומן. את השאר מסמנים, ואז &quot;אשר את המסומנים&quot;.
-        ההצעות מסומנות גם בשורות עצמן, בקו מקווקו. ראשי תיבות לא נפתחים, ותיקון לא מאשר את השורה.
+        {" "}<b className="text-ink">התיקונים של ה-AI נכנסים לשורות שלא אושרו מיד, במסגרת כחולה, ואפשר לבטל כל אחד בהקשה על המילה.</b>
+        תיקון שבדיקה בקוד עצרה, או שה-AI עצמו לא בטוח בו, נשאר &quot;ספק&quot; עם הסיבה ומחכה להחלטה; בשורה מאושרת לא נכנס כלום לבד.
+        לכל תיקון רואים כאן את המילה בסריקה, מה המודל קרא ומה ה-AI קורא שם. ראשי תיבות לא נפתחים, ותיקון לא מאשר את השורה.
         {" "}<a className="link link-inline" href={`/m/${slug}/learning`}>מה ה-AI למד על כתב היד הזה</a>
       </p>
       <div className="flex flex-wrap items-center gap-3">
