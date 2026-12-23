@@ -123,13 +123,14 @@ body {
   /* What the AI check changed and a person took: a highlight in the accent colour, no line (its
      hover says what was there). Stronger than the active line's tint, so it shows there too
      (the owner, 23.12.2026: he did not see it). */
-  .ai-applied { background: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 3px; padding-inline: 1px; color: var(--ink); }
-  .fmark-applied { background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: none; border-radius: 3px; }
+  /* 23.12.2026: on his phone the fill alone read as a gray box; a blue frame says "changed" plainly. */
+  .ai-applied { background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 0 0 0 1.5px var(--accent); border-radius: 4px; padding-inline: 2px; color: var(--ink); }
+  .fmark-applied { background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 0 0 0 1.5px var(--accent); border-radius: 4px; }
   /* What a code check changed (abbreviation marks): the same highlight with a dotted line. */
-  .code-applied { background: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 3px; padding-inline: 1px; color: var(--ink);
-    border-block-end: 2px dotted var(--ink-muted); }
-  .fmark-codeapplied { background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: none; border-radius: 3px;
-    background-image: radial-gradient(circle, var(--ink-muted) 1px, transparent 1.3px); background-size: 5px 3px; background-repeat: repeat-x; background-position: bottom; }
+  .code-applied { background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 4px; padding-inline: 2px; color: var(--ink);
+    outline: 1.5px dotted var(--accent); outline-offset: -1.5px; }
+  .fmark-codeapplied { background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: none; border-radius: 4px;
+    outline: 1.5px dotted var(--accent); outline-offset: -1.5px; }
   /* The switch that shows or hides the engine's doubt marks (in the key to the marks). */
   .engine-switch { position: relative; display: inline-block; inline-size: 26px; block-size: 15px; border-radius: 999px;
     background: var(--line-strong); transition: background .15s; flex: none; }

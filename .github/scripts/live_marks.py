@@ -52,15 +52,25 @@ def main() -> None:
         for f in files:
             must(test("get", f"manuscripts/{slug}/reviews/{f}", str(d / f"r{f}")), "get review")
             must(test("get", f"manuscripts/{slug}/pages/{f}", str(d / f"p{f}")), "get page")
+            # the engine's doubt marks of the page, if it has them (as the engine's get_page adds them)
+            test("get", f"manuscripts/{slug}/pages/{f[:4]}.doubt.json", str(d / f"d{f}"))
         for f in files:
             rv = json.loads((d / f"r{f}").read_text(encoding="utf-8"))
             pg = json.loads((d / f"p{f}").read_text(encoding="utf-8"))
             lines = {l["id"]: l for l in pg.get("lines") or []}
+            dd = json.loads((d / f"d{f}").read_text(encoding="utf-8")) if (d / f"d{f}").exists() else None
+            if dd:
+                pg["doubt"] = {lid: v["marks"] for lid, v in (dd.get("lines") or {}).items()
+                               if lid in lines and lines[lid].get("engine_text", "") == v.get("engine_text")}
+                (d / f"p{f}").write_text(json.dumps(pg, ensure_ascii=False), encoding="utf-8")
             row: dict = {"slug": slug, "page": int(f[:4]), "at": (rv.get("at") or "")[:16], "items": 0,
                          "by_status": {}, "doubts": 0, "doubt_gates": {}, "on_approved": 0,
                          "suggested_found": 0, "suggested_not_found": 0, "suggested_on_approved": 0,
                          "lines": len(lines), "approved_lines": sum(1 for l in lines.values() if l.get("status") == "approved"),
-                         "ai_fixes": 0, "ai_fixes_found": 0}
+                         "ai_fixes": 0, "ai_fixes_found": 0, "doubt_file": bool(dd),
+                         "engine_marked_words": sum(1 for ms in (pg.get("doubt") or {}).values() for m in ms if (m or {}).get("level")),
+                         "engine_marked_on_pending_lines": sum(1 for lid, ms in (pg.get("doubt") or {}).items()
+                                                               if lines[lid].get("status") != "approved" for m in ms if (m or {}).get("level"))}
             for it in rv.get("items") or []:
                 row["items"] += 1
                 st = it.get("status") or "?"

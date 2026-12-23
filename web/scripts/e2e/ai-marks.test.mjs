@@ -12,6 +12,14 @@ const BASE = process.env.BASE || "http://127.0.0.1:3100";
 const SHOTS = process.env.SHOTS || "/tmp/ai-marks";
 mkdirSync(SHOTS, { recursive: true });
 let failed = 0;
+// The synthetic page's screenshots also go to the log as JPEG base64 (synthetic text only, never a
+// real manuscript), so they can be looked at where the artifact cannot be downloaded.
+async function logShot(page, name) {
+  const buf = await page.screenshot({ type: "jpeg", quality: 55, fullPage: false });
+  console.log(`SHOT-BEGIN ${name}`);
+  console.log(buf.toString("base64"));
+  console.log(`SHOT-END ${name}`);
+}
 function check(ok, what) {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
   if (!ok) failed++;
@@ -88,6 +96,7 @@ async function run(width, height, label) {
   const key = await page.locator('[aria-label="מקרא הסימונים"]').first().innerText({ timeout: 4000 }).catch(() => "");
   check(["הצעה של ה-AI", "ספק של ה-AI", "ספק של בדיקת קוד", "ה-AI שינה", "בדיקת קוד שינתה"].every((t) => key.includes(t)), `${label}: the key names every source (${key.replace(/\s+/g, " ")})`);
   await page.screenshot({ path: `${SHOTS}/list-${label}.png`, fullPage: false });
+  await logShot(page, `list-${label}`);
   // The switch for the engine's own marks (23.12.2026, "להוסיף מתג"): off hides them, the AI's and
   // the code checks' stay; kept after a reload; on again shows them.
   const engineWord = () => row(L3).locator(".doubt-word");
@@ -118,6 +127,7 @@ async function run(width, height, label) {
   check(await page.locator(".fmark-code").count() > 0, `${label}: the code check's doubt is double-lined in the field too`);
   check(await page.locator(".fmark-applied").count() > 0, `${label}: the change that went in is highlighted in the field too`);
   await page.screenshot({ path: `${SHOTS}/field-${label}.png`, fullPage: false });
+  await logShot(page, `field-${label}`);
 
   // The experiment page: what is still wrong after a run, by class and kind (23.12.2026).
   await page.goto(`${BASE}/experiments?set=calib&slug=demo`, { waitUntil: "networkidle" });
