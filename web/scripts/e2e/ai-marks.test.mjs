@@ -81,6 +81,14 @@ async function run(width, height, label) {
   check(await page.locator(".fmark-applied").count() > 0, `${label}: the change that went in is highlighted in the field too`);
   await page.screenshot({ path: `${SHOTS}/field-${label}.png`, fullPage: false });
 
+  // The experiment page: what is still wrong after a run, by class and kind (23.12.2026).
+  await page.goto(`${BASE}/experiments?set=calib&slug=demo`, { waitUntil: "networkidle" });
+  const left = page.getByRole("heading", { name: "מה נשאר שגוי אחרי כל הרצה" });
+  check(await left.count() > 0, `${label}: the experiment page shows what is still wrong after each run`);
+  const body = await page.locator("main").innerText().catch(() => "");
+  check(body.includes("מוסתרת: אף אחד לא סימן") && body.includes("אות שהתחלפה"), `${label}: with its classes and kinds, per line too`);
+  await page.screenshot({ path: `${SHOTS}/experiments-${label}.png`, fullPage: false });
+
   check(errors.length === 0, `${label}: no script errors${errors.length ? ": " + errors[0] : ""}`);
   await b.close();
 }

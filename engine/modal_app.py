@@ -1596,6 +1596,93 @@ def run_blind_run(slug: str, pages: str, max_usd: float, gemini_model: str = "ge
                                       previous_run_stopped, reader), ensure_ascii=False, indent=1))
 
 
+# Test site only: a saved learning run scored again with code changes only (the abbreviation check,
+# the ticked number / duplicate-word doubts), and the engine's own doubt marks on what is still
+# wrong (maatik_engine/rescore.py, residual.py; the owner, 23.12.2026). No AI service is asked: BEREL
+# and a second reading run here on CPU (cents of Modal). Writes rescore.json and engine-doubt.json in
+# the run's folder, and engine-doubt-<set>.json beside its copy for the "ניסוי הגהה" page.
+@app.function(volumes={DATA.as_posix(): volume}, cpu=8.0, memory=8192, timeout=3600, retries=0)
+def residual_check(slug: str, folder: str, name: str = "neon_low", view_set: str = "calib") -> dict:
+    import tempfile
+    from collections import Counter
+
+    from maatik_engine import doubt, joined, rescore
+    from maatik_engine import pagejson as pj
+    from maatik_engine.calibrate import read_lines
+    from maatik_engine.metrics import normalize as _norm
+
+    root = DATA / "experiments" / "learning-run"
+    if not SLUG_RE.match(slug) or not folder.startswith(f"{slug}-") or "/" in folder \
+            or not re.fullmatch(r"[a-z0-9_]+", name) or not (root / folder / "report.json").exists():
+        raise ValueError("folder: a finished learning-run folder of this manuscript; name: its run")
+    volume.reload()
+    t0 = time.monotonic()
+    record = {"kind": "residual-check", "slug": slug, "folder": folder, "name": name,
+              "started_at": datetime.now(timezone.utc).isoformat()}
+    try:
+        d = root / folder
+        data = rescore.load(d, name)
+        test_pages = {int(p) for p in data["pages"]}
+        # the manuscript's approved text outside these pages: the abbreviation index, the words
+        # the editor does not mark (it knows them), and the manuscript's own lexicon counts
+        other_lines = []
+        for f0 in sorted(_page_dir(slug).glob("[0-9][0-9][0-9][0-9].json")):
+            if int(f0.stem) in test_pages:
+                continue
+            pg = _read_json(f0) or {}
+            other_lines += [l["text"] for l in pj.approved_lines(pg) if (l.get("text") or "").strip()]
+        own = dict(Counter(doubt.form(w) for t in other_lines for w in _norm(t).split(" ") if w))
+        known = set(own) | {doubt.form(w) for w in _user_words()}
+        # the engine's doubt marks on its reading of these pages, as the editor would show them
+        lm = doubt.LanguageModel(MODELS / "berel", threads=8)
+        sefaria = doubt.load_lexicon(LEXICON)
+        lexicon = doubt.Lexicon(sefaria, _extra_lexicons(), own)
+        splitter = joined.SplitIndex(sefaria, min_count=joined.JOINED["part_min_count"])
+        base = MODELS / DEFAULT_MODEL / BASE_MODELS[DEFAULT_MODEL]["filename"]
+        marks: dict[str, list[bool]] = {}
+        levels = Counter()
+        with tempfile.TemporaryDirectory() as tmp:
+            second_rows = read_lines(base, sorted((d / "work" / "in").glob("*.xml")), Path(tmp) / "second", threads=8)
+        second = {f"{stem}/{lid}": h for stem, lid, _, h in second_rows}
+        for page in data["pages"]:
+            lines = [{"id": l["id"], "order": i, "source": "engine", "region": "main", "text": l["text"],
+                      "engine_text": l["text"], "words": l["words"]} for i, l in enumerate(data["lines"][page])]
+            got = doubt.page_doubt({"lines": lines}, lm, lexicon,
+                                   {l["id"]: second.get(f"{page}/{l['id']}", "") for l in lines}, splitter=splitter)
+            for lid, ms in got.items():
+                words = [w["text"] for w in next(l for l in lines if l["id"] == lid)["words"] if _norm(w["text"])]
+                flags = []
+                for w, m in zip(words, ms):
+                    shown = bool(m.get("level")) and bool(re.search("[א-ת]", w)) and doubt.form(_norm(w)) not in known
+                    flags.append(shown)
+                    levels[m.get("level") or "none"] += 1
+                marks[f"{page}/{lid}"] = flags
+        _write_json(d / "engine-doubt.json", marks)
+        view = DATA / "experiments" / "proofread-compare" / folder
+        if view.exists():
+            _write_json(view / f"engine-doubt-{view_set}.json",
+                        {k.split("/", 1)[1]: v for k, v in marks.items()})
+        report = rescore.run(data, other_lines, marks)
+        report["engine_mark_levels"] = dict(levels)
+        report["engine_marked_words"] = sum(sum(v) for v in marks.values())
+        _write_json(d / "rescore.json", report)
+        record.update(status="ok", report=report)
+    except Exception as e:  # noqa: BLE001
+        record.update(status="failed", error=f"{type(e).__name__}: {e}"[:2000])
+        raise
+    finally:
+        seconds = round(time.monotonic() - t0, 2)
+        record.update(seconds=seconds, estimated_usd=_estimate_usd(seconds, 8.0, 8192))
+        _log_run(slug, record)
+        volume.commit()
+    return record
+
+
+@app.local_entrypoint()
+def run_residual_check(slug: str, folder: str, name: str = "neon_low", view_set: str = "calib"):
+    print(json.dumps(residual_check.remote(slug, folder, name, view_set), ensure_ascii=False, indent=1))
+
+
 # Test site only: would the dictionary gate do better with the big lexicon? No AI: it reads the
 # corrections that earlier learning runs kept (maatik_engine/dict_gate_check.py; the owner, 21.12.2026).
 @app.function(image=proofread_image, volumes={DATA.as_posix(): volume}, cpu=4.0, memory=8192, timeout=3600,

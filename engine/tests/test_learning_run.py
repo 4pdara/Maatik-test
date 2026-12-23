@@ -132,3 +132,26 @@ def test_v1_against_v2_with_the_learned_threshold_and_the_view(tmp_path, monkeyp
     assert fixes and "/" not in fixes[0]["line_id"]
     assert sorted(f.name for f in (d / "work" / "in").glob("*.xml")) == ["0001.xml", "0002.xml", "0003.xml"]
     assert lr.run_name("gemini-4-neon", "low", "v2") == "neon_low_v2"
+
+
+def test_the_view_shows_what_is_still_wrong(tmp_path, monkeypatch):
+    """The "ניסוי הגהה" page: each run's words still wrong, with their class and kind."""
+    from maatik_engine import experiment_view as ev
+
+    monkeypatch.setattr(lr, "read_lines", _fake_read)
+
+    def none_taken(img, band, prompt):
+        return [], {"usd": 0.0}, None
+
+    view = tmp_path / "view"
+    lr.run(_ms(tmp_path), tmp_path / "m", [1, 2], tmp_path / "ms-x-20261222T000000Z",
+           [("gemini-4-neon", "low")], max_usd=5.0, workers=1, ask=none_taken, scorer=None, view_root=view, view_set="calib")
+    # the reading the view shows: work/read-calib (the fake reader wrote no files: write them)
+    d = view / "ms-x-20261222T000000Z"
+    for f in (d / "work" / "in").glob("*.xml"):
+        (d / "work" / "read-calib" / f.name).write_text(f.read_text(encoding="utf-8").replace("שלום", "שלומ"), encoding="utf-8")
+    out = ev.view("ms-x", "calib", view, tmp_path / "silver")
+    res = out["runs"]["neon_low"]["residual"]
+    assert res["wrong_words"] == 2 and res["classes"] == {"hidden": 2} and not res["engine_marks"]
+    wrong = [s for l in out["lines"] for s in l["ai"]["neon_low"]["residual"]]
+    assert wrong and wrong[0]["kind"] == "final_letter" and wrong[0]["class"] == "hidden"

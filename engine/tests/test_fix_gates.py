@@ -37,7 +37,7 @@ def test_engine_score_doubts_are_preticked():
     keep, held = g.split([{"line_id": "l1", "from": "דעיל", "to": "לעיל", "kind": "letter"},
                           {"line_id": "l1", "from": 'י"א', "to": 'י"ב', "kind": "letter"}], {"l1": 'דעיל אמר י"א'})
     assert keep == []
-    assert [(h["gate"], h["preticked"]) for h in held] == [("engine_score", True), ("number", False)]
+    assert [(h["gate"], h["preticked"]) for h in held] == [("engine_score", True), ("number", True)]   # numbers ticked since 23.12.2026
 
 
 def test_view_scores_preticked_doubts():

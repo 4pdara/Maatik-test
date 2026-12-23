@@ -68,7 +68,7 @@ def test_the_same_words_twice_in_a_line_become_a_doubt():
     out = rv.clean_fixes([{"line": 1, "from": "על", "to": "אל", "kind": "letter", "why": ""}], band)
     assert out[0]["ambiguous"]
     keep, held = fg.Gates().split(out, {band[0]["id"]: band[0]["text"]})
-    assert not keep and held[0]["gate"] == "ambiguous" and not held[0]["preticked"]
+    assert not keep and held[0]["gate"] == "ambiguous" and held[0]["preticked"]   # ticked since 23.12.2026
     # with a neighbouring word it is one place, and it is taken
     out = rv.clean_fixes([{"line": 1, "from": "על הדבר", "to": "אל הדבר", "kind": "letter", "why": ""}], band)
     assert "ambiguous" not in out[0]

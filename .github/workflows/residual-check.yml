@@ -1,0 +1,49 @@
+name: residual-check
+
+# A saved learning run scored again with code changes only (abbreviation check, ticked number and
+# duplicate-word doubts), and the engine's own doubt marks on what is still wrong
+# (engine/maatik_engine/rescore.py). No AI service is asked; BEREL runs on Modal CPU (cents).
+# The log is public: numbers only.
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        type: string
+        required: true
+      folder:
+        description: "learning-run folder, e.g. ms-x-20261222T162621Z"
+        type: string
+        required: true
+      name:
+        type: string
+        default: neon_low
+
+env:
+  MODAL_ENVIRONMENT: maatik-test
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install modal==1.6.4
+      - name: Only the test environment
+        run: test "$MODAL_ENVIRONMENT" = "maatik-test"
+      - name: Run
+        working-directory: engine
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+          SLUG: ${{ inputs.slug }}
+          FOLDER: ${{ inputs.folder }}
+          NAME: ${{ inputs.name }}
+        run: |
+          set -o pipefail
+          case "$SLUG" in *[!a-z0-9-]*) echo "slug: letters, digits, -"; exit 1;; esac
+          case "$FOLDER" in ''|*[!a-zA-Z0-9-]*) echo "folder: a name"; exit 1;; esac
+          case "$NAME" in ''|*[!a-z0-9_]*) echo "name: letters, digits, _"; exit 1;; esac
+          modal run modal_app.py::run_residual_check --slug "$SLUG" --folder "$FOLDER" --name "$NAME" 2>&1 | tee result.txt

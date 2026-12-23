@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import abbrev
 from . import fix_gates as fg
 from . import pagejson as pj
 from . import review
@@ -255,6 +256,16 @@ def run_review(page: dict, img_path: Path, ms_dir: Path, by: str | None = None, 
             if "score_delta" in f:
                 f["score_model"] = reader
     keep, held = gates.split(fixes, text_of)
+    # abbreviation marks against this manuscript's approved text (abbrev.py, 23.12.2026), on the
+    # words no AI correction covers; offered as doubts
+    index = abbrev.Index([l["text"] for p in _pages(ms_dir).values() for l in _approved(p)])
+    for l in page.get("lines", []):
+        t = l.get("text") or ""
+        if not t.strip() or l.get("region") == "decoration":
+            continue
+        skip = abbrev.covered(t, [f["from"] for f in fixes if f["line_id"] == l["id"]])
+        for f in abbrev.fixes(l["id"], t, index, skip):
+            held.append({**f, "preticked": "abbreviation" in fg.PRETICKED})
     order = {l["id"]: k + 1 for k, l in enumerate(sorted(page.get("lines", []), key=lambda l: l["order"]))}
     by_id = {l["id"]: l for l in page.get("lines", [])}
     items = []
