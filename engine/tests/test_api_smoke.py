@@ -261,7 +261,7 @@ def test_models_screen_counts_as_training_does_and_reads_a_page_once(client, mon
     page = json.loads(pf.read_text(encoding="utf-8"))
     for l in page["lines"]:
         l.update(text="ועל כל ישראל", status="approved")
-    page["lines"][0]["text"] = "[...]"  # approved, but nothing in it to learn from
+    page["lines"][0]["text"] = "(...)"  # approved, but nothing in it to learn from
     pf.write_text(json.dumps(page, ensure_ascii=False), encoding="utf-8")
     os.utime(pf, (1_700_000_000, 1_700_000_000))
 
@@ -277,6 +277,7 @@ def test_models_screen_counts_as_training_does_and_reads_a_page_once(client, mon
         assert r.status_code == 200, r.text
         return next(l for l in r.json()["layers"] if l["layer"] == "general")["estimate_all"]
 
+    assert exact() == len(page["lines"]) - 1 == m._approved_train_lines(slug) - 1  # not the approved lines
     assert shown() == shared.estimate(exact(), 6)
     assert shown() == shared.estimate(exact(), 6) and len(read) == 1  # the second time: ready
     page["lines"][1]["status"] = "pending"
