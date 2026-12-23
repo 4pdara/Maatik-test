@@ -73,7 +73,7 @@ async function run(width, height, label) {
   check(await offer.count() > 0 && (await offer.first().innerText()).includes("רמזה"), `${label}: on an approved line the AI's offer waits, dashed (רמזה)`);
   const above = await row(L2).locator("rt.ai-to").allInnerTexts().catch(() => []);
   check(above.includes("רמז"), `${label}: what the AI reads there shows above the word (${above.join(", ")})`);
-  const took = r3.locator(".ai-applied");
+  const took = r3.locator(".ai-applied", { hasText: "ואחר כך" });
   const title = await took.first().getAttribute("title").catch(() => null);
   check(await took.count() > 0 && (await took.first().innerText()).includes("ואחר כך"), `${label}: the correction that went in is highlighted (ואחר כך)`);
   check(!!title && title.includes("ואחרכך") && title.includes("רווח ברור"), `${label}: its hover says what was there and why (${title})`);
