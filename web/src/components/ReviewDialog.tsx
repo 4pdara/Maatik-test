@@ -99,6 +99,7 @@ export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, aft
   const doubts = offered.filter((i) => i.doubt).length;
   const counts = useMemo(() => ({
     applied: items.filter((i) => i.status === "applied").length,
+    auto: items.filter((i) => i.status === "auto").length,
     accepted: items.filter((i) => i.status === "accepted").length,
     suggested: offered.length,
     rejected: items.filter((i) => i.status === "rejected").length,
@@ -156,6 +157,7 @@ export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, aft
             {counts.suggested > 0 && <span><b className="num">{counts.suggested}</b> מחכים לאישור{doubts > 0 && <>, <span className="num">{doubts}</span> מהם ספקות</>}</span>}
             {counts.accepted > 0 && <span><span className="rv-ok px-1.5">{counts.accepted}</span> אושרו ונכנסו</span>}
             {counts.applied > 0 && <span><span className="rv-ok px-1.5">{counts.applied}</span> נכנסו לבד (בדיקה ישנה)</span>}
+            {counts.auto > 0 && <span><span className="rv-ok px-1.5">{counts.auto}</span> הצעות של ה-AI נכנסו לבד, אפשר לבטל כל אחת</span>}
             {counts.rejected > 0 && <span className="text-muted"><span className="num">{counts.rejected}</span> נדחו</span>}
           </div>
           {phone ? (
@@ -212,10 +214,11 @@ type ItemProps = {
 };
 
 function State({ it, busy, onDecide }: Pick<ItemProps, "it" | "busy" | "onDecide">) {
-  const done = it.status === "applied" || it.status === "accepted";
+  const done = it.status === "applied" || it.status === "accepted" || it.status === "auto";
   return (
     <>
       {it.status === "applied" && <span className="rv-ok px-1.5 py-0.5 text-[13px]">נכנס לבד</span>}
+      {it.status === "auto" && <span className="rv-ok px-1.5 py-0.5 text-[13px]">נכנס לבד</span>}
       {it.status === "accepted" && <span className="rv-ok px-1.5 py-0.5 text-[13px]">אושר</span>}
       {it.status === "suggested" && <span className="text-[13px] text-muted">{it.doubt ? (it.preticked && !it.approved_line ? "ספק מסומן מראש" : "ספק, מחכה להחלטה") : it.mechanical && !it.approved_line ? "ברור, מחכה לאישור" : "מחכה לאישור"}</span>}
       {it.status === "rejected" && <span className="text-[13px]">נדחה</span>}
@@ -229,7 +232,7 @@ const Before = ({ it }: { it: ReviewItem }) => <bdi className={it.status === "re
 const After = ({ it }: { it: ReviewItem }) => <bdi className={it.status === "rejected" ? "line-through" : "rv-after"}><ToText to={it.to} /></bdi>;
 
 function Row({ it, img, line, box, picked, onToggle, busy, onDecide, onPickLine }: ItemProps) {
-  const done = it.status === "applied" || it.status === "accepted";
+  const done = it.status === "applied" || it.status === "accepted" || it.status === "auto";
   const cls = done ? "rv-ok-row" : it.status === "rejected" ? "text-muted" : "";
   return (
     <tbody className="rv-item">

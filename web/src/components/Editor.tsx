@@ -71,8 +71,8 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
     const a = new Map<string, AiApplied[]>();
     for (const it of aiReview?.items ?? []) {
       if (it.status === "suggested") m.set(it.line_id, [...(m.get(it.line_id) ?? []), it]);
-      else if (it.status === "accepted" || it.status === "applied")
-        a.set(it.line_id, [...(a.get(it.line_id) ?? []), { from: it.from, to: it.to, why: it.why, kind_label: it.kind_label, gate: it.gate }]);
+      else if (it.status === "accepted" || it.status === "applied" || it.status === "auto")
+        a.set(it.line_id, [...(a.get(it.line_id) ?? []), { id: it.id, from: it.from, to: it.to, why: it.why, kind_label: it.kind_label, gate: it.gate }]);
     }
     return [m, a];
   }, [aiReview]);
@@ -81,7 +81,13 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   const [engineMarks, setEngineMarks] = useState(true);
   useEffect(() => { try { setEngineMarks(localStorage.getItem("maatik-engine-marks") !== "off"); } catch { /* no storage */ } }, []);
   const changeEngineMarks = (on: boolean) => { setEngineMarks(on); try { localStorage.setItem("maatik-engine-marks", on ? "on" : "off"); } catch { /* */ } };
-  const doubtMap: DoubtMap = useMemo(() => (page ? { marks: page.doubt, known, ai: aiMap, applied: appliedMap, engine: engineMarks, onEngine: changeEngineMarks } : undefined), [page?.doubt, known, aiMap, appliedMap, engineMarks]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Taking or turning down the AI's corrections right on the transcription (the owner, 23.12.2026:
+  // "למה זה לא נמצא כאופציה תיקון מיד על התעתוק"): through a ref, so the map keeps one identity.
+  const aiActs = useRef<{ one: (s: AiSuggestion, take: boolean) => void; all: (lineId: string) => void }>({ one: () => {}, all: () => {} });
+  const [aiBusyNow, setAiBusyNow] = useState(false);
+  const doubtMap: DoubtMap = useMemo(() => (page ? { marks: page.doubt, known, ai: aiMap, applied: appliedMap, engine: engineMarks, onEngine: changeEngineMarks,
+    onAi: (s: AiSuggestion, take: boolean) => aiActs.current.one(s, take), onAiAll: (lineId: string) => aiActs.current.all(lineId), aiBusy: aiBusyNow } : undefined),
+    [page?.doubt, known, aiMap, appliedMap, engineMarks, aiBusyNow]); // eslint-disable-line react-hooks/exhaustive-deps
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>("strip");
@@ -299,7 +305,29 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   /** A correction the AI review offers on a word of the line, taken or turned down there. The
    *  engine puts it in (review/decide), as from the review's table: kept with the words it
    *  replaced, and it can be taken back there. Taking it does not approve the line. */
-  const [aiBusy, setAiBusy] = useState(false);
+  const [aiBusy, setAiBusyState] = useState(false);
+  const setAiBusy = (b: boolean) => { setAiBusyState(b); setAiBusyNow(b); };
+  /** Every change of the AI in one line taken back together (23.12.2026: they go in by themselves). */
+  async function decideAiAll(lineId: string) {
+    if (aiBusy) return;
+    const ids = (aiReview?.items ?? []).filter((i) => i.line_id === lineId && (i.status === "auto" || i.status === "accepted" || i.status === "applied")).map((i) => i.id);
+    if (!ids.length) return;
+    setAiBusy(true);
+    try {
+      if (!(await flush())) { toast.show("לא הצלחתי לשמור קודם את השינויים בעמוד. נסה שוב."); return; }
+      const p = await getPage(slug, pageNo);
+      const r = await decideReview(slug, pageNo, p.revision, [], ids);
+      setAiReview(r.review);
+      await reload();
+      const missed = r.result.missing.length;
+      toast.show(`${r.result.undone} שינויים של ה-AI בוטלו בשורה${missed ? `, ${missed} כבר לא היו בשורה כמו שנכנסו` : ""}.`, 6000);
+    } catch (e) {
+      toast.show(e instanceof EngineError && e.status === 409 ? "העמוד השתנה בינתיים. נסה שוב." : (e as Error).message);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+  aiActs.current = { one: (s, take) => { void decideAi(s, take); }, all: (id) => { void decideAiAll(id); } };
   async function decideAi(s: AiSuggestion, take: boolean) {
     if (aiBusy) return;
     setAiBusy(true);
@@ -312,6 +340,9 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
         await reload();
         toast.show(r.result.missing.length ? `"${s.from}" כבר לא בשורה, ולכן התיקון לא נכנס.`
           : `"${s.from}" הוחלף ב"${s.to}". השורה עוד לא אושרה. ביטול: בטבלת בדיקת ה-AI.`, 6000);
+      } else if (r.result.undone) {
+        await reload();
+        toast.show(`השינוי בוטל: חזר "${s.from}". אפשר להחזיר אותו בטבלת בדיקת ה-AI.`);
       } else {
         toast.show(`ההצעה "${s.to}" נדחתה. אפשר להחזיר אותה בטבלת בדיקת ה-AI.`);
       }

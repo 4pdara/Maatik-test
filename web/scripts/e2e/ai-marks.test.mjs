@@ -64,8 +64,15 @@ async function run(width, height, label) {
   const dt = await doubt.first().getAttribute("title").catch(() => null);
   check(await doubt.count() > 0 && (await doubt.first().innerText()).includes("יאמרו"), `${label}: the AI's offer a code check held back is double-lined (יאמרו)`);
   check(!!dt && dt.includes("בדיקת קוד עצרה") && dt.includes("יאמר"), `${label}: its hover says a code check held the AI back (${dt})`);
-  const offer = r3.locator(".doubt-ai");
-  check(await offer.count() > 0 && (await offer.first().innerText()).includes("שנדרו"), `${label}: the AI's offer not decided yet is marked (שנדרו)`);
+  // 23.12.2026: the AI's offers went in by themselves (שנדרו -> שנדרי, blue frame); on an approved
+  // line an offer stays an offer, dashed, with what the AI reads there above the word.
+  const auto = r3.locator(".ai-applied", { hasText: "שנדרי" });
+  const autoTitle = await auto.first().getAttribute("title").catch(() => null);
+  check(await auto.count() > 0 && !!autoTitle && autoTitle.includes("שנדרו"), `${label}: the AI's offer went in by itself, framed, its hover says what was there (${autoTitle})`);
+  const offer = row(L2).locator(".doubt-ai");
+  check(await offer.count() > 0 && (await offer.first().innerText()).includes("רמזה"), `${label}: on an approved line the AI's offer waits, dashed (רמזה)`);
+  const above = await row(L2).locator("rt.ai-to").allInnerTexts().catch(() => []);
+  check(above.includes("רמז"), `${label}: what the AI reads there shows above the word (${above.join(", ")})`);
   const took = r3.locator(".ai-applied");
   const title = await took.first().getAttribute("title").catch(() => null);
   check(await took.count() > 0 && (await took.first().innerText()).includes("ואחר כך"), `${label}: the correction that went in is highlighted (ואחר כך)`);
@@ -73,7 +80,8 @@ async function run(width, height, label) {
   // Words nobody touched: no mark around them.
   const plain = await r3.evaluate((el) => {
     const marked = [...el.querySelectorAll(".doubt-aiq, .doubt-ai, .doubt-code, .ai-applied, .code-applied, .doubt-word, .doubt-high")].map((x) => x.textContent).join(" ");
-    return !marked.includes("נדרי") && !marked.includes("לומר");
+    const words = marked.split(/\s+/);
+    return !words.includes("נדרי") && !words.includes("לומר");
   });
   check(plain, `${label}: words nobody touched stay plain`);
   // Line 4: the crossed-out word stays in the text, struck, and highlighted as the AI's change.
@@ -105,7 +113,7 @@ async function run(width, height, label) {
   check(await sw.getAttribute("aria-checked").catch(() => null) === "true", `${label}: the engine's marks switch is there, on`);
   await sw.click();
   await page.waitForTimeout(300);
-  check(await engineWord().count() === 0 && await row(L3).locator(".doubt-ai").count() > 0 && await row(L3).locator(".doubt-code").count() > 0,
+  check(await engineWord().count() === 0 && await row(L3).locator(".ai-applied").count() > 0 && await row(L3).locator(".doubt-code").count() > 0,
         `${label}: switched off, the engine's mark is gone and the AI's and the code check's stay`);
   await page.screenshot({ path: `${SHOTS}/engine-off-${label}.png`, fullPage: false });
   await page.reload({ waitUntil: "networkidle" });
@@ -128,6 +136,35 @@ async function run(width, height, label) {
   check(await page.locator(".fmark-applied").count() > 0, `${label}: the change that went in is highlighted in the field too`);
   await page.screenshot({ path: `${SHOTS}/field-${label}.png`, fullPage: false });
   await logShot(page, `field-${label}`);
+
+  // At the word in the field (23.12.2026): under the field, the code check's doubt with what it reads
+  // there; a tap on a doubtful word opens a box to take or turn it down; a tap on a word the AI
+  // changed opens a box to take it back, and the change can be undone there.
+  const strip = page.locator('[aria-label="ספקות ותיקונים שה-AI מציע לשורה"]').first();
+  check((await strip.innerText({ timeout: 4000 }).catch(() => "")).includes("יאמר"), `${label}: under the field, what the code check reads at the doubtful word (יאמר)`);
+  const tapAt = async (word) => {
+    const mk = page.locator("[data-mk]", { hasText: word }).first();
+    const bb = await mk.boundingBox();
+    if (!bb) return false;
+    await page.mouse.click(bb.x + bb.width / 2, bb.y + bb.height / 2);
+    await page.waitForTimeout(300);
+    return true;
+  };
+  await tapAt("יאמרו");
+  const pop1 = page.getByRole("dialog", { name: "תיקון של ה-AI למילה" });
+  check(await pop1.count() > 0 && (await pop1.first().innerText()).includes("החלף"), `${label}: a tap on the doubtful word opens a box to take it (החלף, דחה)`);
+  await tapAt("שנדרי");
+  const pop2 = page.getByRole("dialog", { name: "שינוי של ה-AI במילה" });
+  const pop2Text = await pop2.first().innerText({ timeout: 3000 }).catch(() => "");
+  check(pop2Text.includes("שנדרו") && pop2Text.includes("בטל"), `${label}: a tap on the AI's change opens a box with what was there and undo`);
+  check(await page.getByRole("button", { name: /בטל את כל 2 השינויים של ה-AI בשורה/ }).count() > 0, `${label}: undo every AI change of the line is offered`);
+  if (label === "390") {
+    // the last run: undo for real (the mock's state is shared by both runs)
+    await pop2.getByRole("button", { name: "בטל" }).click();
+    await page.waitForTimeout(1500);
+    const v = await page.locator("textarea").first().inputValue();
+    check(v.includes("שנדרו") && !v.includes("שנדרי"), `${label}: undone, the line reads as before (שנדרו)`);
+  }
 
   // The experiment page: what is still wrong after a run, by class and kind (23.12.2026).
   await page.goto(`${BASE}/experiments?set=calib&slug=demo`, { waitUntil: "networkidle" });

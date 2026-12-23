@@ -131,6 +131,22 @@ body {
     outline: 1.5px dotted var(--accent); outline-offset: -1.5px; }
   .fmark-codeapplied { background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: none; border-radius: 4px;
     outline: 1.5px dotted var(--accent); outline-offset: -1.5px; }
+  /* What the AI (or a code check) reads at a word it is unsure of, small above the word in the
+     list of lines (23.12.2026): seen without opening the line. */
+  .ai-ruby { ruby-position: over; }
+  .ai-to { font-family: var(--font-text); font-size: 13px; line-height: 1.2; color: var(--accent); letter-spacing: 0; }
+  .ai-to-aidoubt, .ai-to-code { color: var(--doubt-line); }
+  /* The small box at a word in the field: take or turn down, or take back a change. */
+  .ai-pop { position: absolute; z-index: 20; display: grid; gap: 4px; max-inline-size: min(340px, 92%);
+    padding: 8px 10px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius);
+    box-shadow: 0 6px 18px rgba(34, 29, 22, 0.16); }
+  /* Under the field: each word the AI is unsure of, what it reads there, a tap takes it. */
+  .ai-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding-block-start: 6px; font-size: 13px; }
+  .ai-chip { display: inline-flex; align-items: center; min-block-size: 34px; padding-inline: 8px; border-radius: var(--radius);
+    border: 1.5px dashed var(--accent); background: var(--accent-tint); color: var(--ink); cursor: pointer; }
+  .ai-chip-aidoubt { border-color: var(--doubt-line); background: var(--doubt-bg); }
+  .ai-chip-code { border-style: double; border-width: 3px; border-color: var(--doubt-line); background: var(--surface); }
+  .ai-chip:disabled { opacity: .5; cursor: default; }
   /* The switch that shows or hides the engine's doubt marks (in the key to the marks). */
   .engine-switch { position: relative; display: inline-block; inline-size: 26px; block-size: 15px; border-radius: 999px;
     background: var(--line-strong); transition: background .15s; flex: none; }

@@ -117,3 +117,16 @@ def test_review_marks_gated_fixes_as_doubts(tmp_path):
     assert all(i["status"] == "suggested" for i in rec["items"])
     assert rec["usd"] == 0.01 and "gemini-4-neon" in rec["model"]
     assert (ms / "learning" / "lists.json").exists()
+
+
+def test_auto_counts_only_once_its_line_is_approved():
+    """23.12.2026: a correction put in by itself (status auto) is no decision yet: right for the
+    lists once the line is approved with it, nothing before."""
+    from maatik_engine import learning as ln
+    it = {"id": "1", "line_id": "a", "from": "כיחטאנו", "to": "כי חטאנו", "kind": "split", "status": "auto"}
+    pending = {1: {"lines": [{"id": "a", "text": "כי חטאנו", "status": "pending"}]}}
+    approved = {1: {"lines": [{"id": "a", "text": "כי חטאנו", "status": "approved"}]}}
+    _, kinds = ln.own_mistakes(pending, [(1, {"items": [it]})])
+    assert kinds["split"] == {"right": 0, "harmful": 0}
+    _, kinds = ln.own_mistakes(approved, [(1, {"items": [it]})])
+    assert kinds["split"] == {"right": 1, "harmful": 0}

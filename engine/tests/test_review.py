@@ -78,3 +78,22 @@ def test_decide_keeps_who_made_the_fix():
     assert out["accepted"] == 2
     fixes = {f["from"]: f.get("gate") for f in page["lines"][0]["ai_fixes"]}
     assert fixes == {"רזל": "abbreviation", "ונשמע": None}
+
+
+def test_auto_apply_puts_offers_in_and_leaves_doubts():
+    """23.12.2026 ("להכניס מיד עם ביטול"): the AI's offers go into the lines at once, marked auto;
+    its doubts and anything on an approved line wait; an auto one can be undone (turned down)."""
+    page = {"lines": [_line(0, "כיחטאנו ראשינן"), _line(1, "ושבעלפק זצל", status="approved")]}
+    a, b = page["lines"]
+    review = {"items": [
+        {"id": "1", "line_id": a["id"], "from": "כיחטאנו", "to": "כי חטאנו", "kind": "split", "why": "", "status": "suggested"},
+        {"id": "2", "line_id": a["id"], "from": "ראשינן", "to": "ראשינו", "kind": "final", "why": "", "status": "suggested",
+         "doubt": True, "gate": "ai_doubt"},
+        {"id": "3", "line_id": b["id"], "from": "זצל", "to": 'זצ"ל', "kind": "quotes", "why": "", "status": "suggested"}]}
+    assert rv.auto_apply(review, page) == 1
+    assert a["text"] == "כי חטאנו ראשינן" and a["status"] == "pending"       # in, the line not approved
+    assert [i["status"] for i in review["items"]] == ["auto", "suggested", "suggested"]
+    assert a["ai_fixes"][0]["auto"] is True and b["text"] == "ושבעלפק זצל"
+    out = rv.decide(review, page, accept=[], reject=["1"])
+    assert out["undone"] == 1 and a["text"] == "כיחטאנו ראשינן" and "ai_fixes" not in a
+    assert review["items"][0]["status"] == "rejected"                            # counts as wrong for learning

@@ -85,11 +85,16 @@ def own_mistakes(pages: dict[int, dict], reviews: list[tuple[int, dict]], top: i
     for _, r in sorted(reviews, key=lambda x: x[1].get("at") or "", reverse=True):
         for it in r["items"]:
             k = kinds.setdefault(it.get("kind") or "word", {"right": 0, "harmful": 0})
+            approved = line_text.get(it.get("line_id"))
             if it.get("status") in ("accepted", "applied"):
                 k["right"] += 1
             elif it.get("status") == "rejected":
                 k["harmful"] += 1
-            approved = line_text.get(it.get("line_id"))
+            elif it.get("status") == "auto" and approved is not None:
+                # put in by itself (23.12.2026): right once its line is approved with it
+                v = _verdict(it, approved)
+                if v:
+                    k[v] += 1
             wrong = it.get("status") == "rejected"
             if not wrong and approved is not None and it.get("from") and it.get("to"):
                 # the approved line still has the words it replaced, and not its own

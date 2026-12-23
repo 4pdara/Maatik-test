@@ -347,6 +347,30 @@ def run(page: dict, img_path: Path, by: str | None = None, workers: int = 6) -> 
     return review, page
 
 
+def auto_apply(review: dict, page: dict) -> int:
+    """Put every correction the AI offers into its line at once (the owner, 23.12.2026: "להכניס
+    מיד עם ביטול"): not its doubts (a gate held them, or the AI was unsure) and not on an approved
+    line; each one stays undoable (decide reject). Its status is "auto": not yet a person's
+    decision. It counts as right for the learning lists only once the line is approved with it
+    (learning._verdict), and as wrong when it is undone. Changes the page in place; returns how
+    many went in."""
+    by_id = {l["id"]: l for l in page.get("lines", [])}
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    n = 0
+    for it in review.get("items", []):
+        if it.get("status") != "suggested" or it.get("doubt"):
+            continue
+        l = by_id.get(it["line_id"])
+        if not l or l.get("status") == "approved" or not apply_to_line(l, it["from"], it["to"]):
+            continue
+        l.setdefault("ai_fixes", []).append({"from": it["from"], "to": it["to"], "kind": it["kind"], "at": now, "by": "ai",
+                                             "why": it.get("why") or "", "auto": True,
+                                             **({"gate": it["gate"]} if it.get("gate") else {})})
+        it["status"], it["decided_by"], it["decided_at"] = "auto", "ai", now
+        n += 1
+    return n
+
+
 def decide(review: dict, page: dict, accept: list[str], reject: list[str], by: str | None = None) -> dict:
     """The owner's choices on a review: take offered corrections (`accept`), or take back
     applied ones and turn down offered ones (`reject`). Changes the page in place; returns
@@ -368,7 +392,7 @@ def decide(review: dict, page: dict, accept: list[str], reject: list[str], by: s
             it["status"], it["decided_by"], it["decided_at"] = "accepted", by, now
             out["accepted"] += 1
         elif it["id"] in reject:
-            if it["status"] in ("applied", "accepted"):
+            if it["status"] in ("applied", "accepted", "auto"):
                 if not l or not undo_on_line(l, it["from"], it["to"]):
                     out["missing"].append(it["id"])
                     continue

@@ -208,7 +208,7 @@ export const removeFromDictionary = (word: string) =>
 /** AI review of a page (engine/maatik_engine/review.py). */
 export type ReviewItem = {
   id: string; line_id: string; line_no: number | null; from: string; to: string; kind: string; kind_label: string;
-  why: string; mechanical: boolean; status: "applied" | "suggested" | "accepted" | "rejected"; approved_line: boolean;
+  why: string; mechanical: boolean; status: "applied" | "auto" | "suggested" | "accepted" | "rejected"; approved_line: boolean;
   /** Test site: a correction a code gate stopped, offered as a doubt (gate = why); the
    *  image-fit check's doubts come ticked (preticked). */
   doubt?: boolean; gate?: string; preticked?: boolean;

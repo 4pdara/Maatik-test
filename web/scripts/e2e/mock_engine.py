@@ -87,14 +87,19 @@ import os
 REVIEW = None
 if os.environ.get("MOCK_REVIEW"):
     _l1, _l2, _l3 = PAGE["lines"][1], PAGE["lines"][2], PAGE["lines"][3]
-    _l2["ai_fixes"] = [{"from": "ואחרכך", "to": "ואחר כך", "kind": "split", "at": _now, "by": "owner"}]
+    # 23.12.2026: the AI's offers go in by themselves (status auto), undoable: שנדרי on line 3
+    _l2["text"] = _l2["text"].replace("שנדרו", "שנדרי")
+    _l2["ai_fixes"] = [{"from": "ואחרכך", "to": "ואחר כך", "kind": "split", "at": _now, "by": "owner"},
+                       {"from": "שנדרו", "to": "שנדרי", "kind": "letter", "at": _now, "by": "ai", "auto": True, "why": "האות האחרונה יוד"}]
     _l3["ai_fixes"] = [{"from": "לעוננו", "to": "~~לעוננו~~", "kind": "word", "at": _now, "by": "owner", "why": "קו מחיקה על המילה"}]
     _l3["marks"] = [{"kind": "erased", "start": 6, "end": 12, "t": "לעוננו", "box": None}]
     _it = lambda i, lid, frm, to, kind, label, why, status, **kw: {"id": f"r{i}", "line_id": lid, "line_no": 3, "from": frm, "to": to,
         "kind": kind, "kind_label": label, "why": why, "mechanical": False, "status": status, "approved_line": False, **kw}
     REVIEW = {"at": _now, "by": "owner", "model": "gemini-4-neon (חשיבה low) + כללים", "bands": 1, "errors": [], "usd": 0.05,
               "revision": 3, "lines": [], "items": [
-                  _it(1, _l2["id"], "שנדרו", "שנדרי", "letter", "חילוף אות דומה", "האות האחרונה יוד", "suggested"),
+                  _it(1, _l2["id"], "שנדרו", "שנדרי", "letter", "חילוף אות דומה", "האות האחרונה יוד", "auto"),
+                  # on an approved line an offer stays an offer (nothing goes into an approved line by itself)
+                  _it(7, _l1["id"], "רמזה", "רמז", "extra", "אות מיותרת", "אין ה בסוף", "suggested", approved_line=True),
                   _it(2, _l2["id"], "יאמרו", "יאמר", "extra", "אות מיותרת", "ספק באות האחרונה", "suggested",
                       doubt=True, gate="engine_score", preticked=True),
                   _it(3, _l2["id"], "ואחרכך", "ואחר כך", "split", "הפרדת מילים מחוברות", "רווח ברור בין המילים", "accepted"),
@@ -314,6 +319,15 @@ class H(BaseHTTPRequestHandler):
         return self.send(404, {"detail": "mock: " + p})
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        # The owner's choices on the AI check of page 1, as the engine makes them (review.decide).
+        if self.path == "/v1/manuscripts/demo/pages/1/review/decide" and REVIEW:
+            from maatik_engine import review as _rv
+            b = json.loads(raw or b"{}")
+            if b.get("revision") != PAGE["revision"]: return self.send(409, {"detail": {"message": "changed", "revision": PAGE["revision"]}})
+            res = _rv.decide(REVIEW, PAGE, [str(x) for x in b.get("accept") or []], [str(x) for x in b.get("reject") or []], self.who() or "owner")
+            if res["accepted"] or res["undone"]: PAGE["revision"] += 1
+            REVIEW["revision"] = PAGE["revision"]
+            return self.send(200, {"page_json": PAGE, "review": REVIEW, "result": res})
         if self.path == "/v1/manuscripts/demo/pages/rotate":
             import time
             b = json.loads(raw); jobs = {}

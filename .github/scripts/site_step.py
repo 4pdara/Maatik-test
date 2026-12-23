@@ -54,6 +54,9 @@ def main() -> None:
                           "preticked": sum(1 for it in items if it.get("preticked")), "doubts_by_gate": gates,
                           "on_approved_lines": sum(1 for it in items if it.get("approved_line")),
                           "learning": r.get("learning")}, indent=1))
+    elif cmd == "autoapply":
+        # the AI's offers of a page's last review into its lines now (no AI call, 23.12.2026)
+        print(json.dumps(fn("auto_apply_page").remote(slug, int(sys.argv[3]))))
     else:
         sys.exit("unknown command")
 

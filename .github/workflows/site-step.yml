@@ -42,7 +42,7 @@ jobs:
           SLUG: ${{ inputs.slug }}
           PAGE: ${{ inputs.page }}
         run: |
-          case "$CMD" in calibrate|review) ;; *) echo "command: calibrate or review"; exit 1;; esac
+          case "$CMD" in calibrate|review|autoapply) ;; *) echo "command: calibrate, review or autoapply"; exit 1;; esac
           case "$SLUG" in *[!a-z0-9-]*) echo "slug: letters, digits, -"; exit 1;; esac
           case "$PAGE" in *[!0-9]*) echo "page: a number"; exit 1;; esac
           python .github/scripts/site_step.py "$CMD" "$SLUG" $PAGE

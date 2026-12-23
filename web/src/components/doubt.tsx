@@ -41,7 +41,7 @@ export interface AiSuggestion {
 }
 /** A correction of the AI check that went into the line (taken by a person): what it replaced
  *  and why, for the soft highlight and its hover (the owner, 22.12.2026). */
-export interface AiApplied { from: string; to: string; why: string; kind_label: string; gate?: string }
+export interface AiApplied { id?: string; from: string; to: string; why: string; kind_label: string; gate?: string }
 /** The engine's doubt marks for a page (per line, one entry per word the engine read), the
  *  words in the dictionary, which are never marked (as their dictionary form, see formOf), the
  *  AI review's offered corrections, per line id, and its corrections that were taken. */
@@ -50,6 +50,9 @@ export type DoubtMap = {
   /** false: the engine's own doubt marks are hidden (the switch in the key), the AI's and the code
    *  checks' stay. onEngine turns them on or off. */
   engine?: boolean; onEngine?: (on: boolean) => void;
+  /** Take (true) or turn down / take back (false) one correction of the AI; take back every
+   *  change of the AI in a line. Right on the transcription (23.12.2026). aiBusy: one is under way. */
+  onAi?: (s: AiSuggestion, take: boolean) => void; onAiAll?: (lineId: string) => void; aiBusy?: boolean;
 } | undefined;
 
 /** A crossed-out word as the AI writes it in a correction ("~~אמר~~", rules v2): the text it puts
@@ -84,6 +87,8 @@ export interface AppliedMark {
   source: "ai" | "code";
   /** Where it was on the scan: the engine's words it replaced, or null. */
   box: Word["box"];
+  /** The review item, to take it back (undo); none when the review no longer has it. */
+  id?: string;
 }
 
 /** Where `words` stand in `text` as whole words, [start, end), the first time not inside one of
@@ -175,7 +180,7 @@ export function appliedMarks(l: Line, doubt: DoubtMap): AppliedMark[] {
     const gate = f.gate ?? r?.gate;
     out.push({ start: span[0], end: span[1], text: l.text.slice(span[0], span[1]), from: f.from, to: f.to,
                why: f.why || r?.why || "", kind_label: r?.kind_label ?? "",
-               source: gate && CODE_OFFERS.has(gate) ? "code" : "ai", box: engineBox(l, f.from) });
+               source: gate && CODE_OFFERS.has(gate) ? "code" : "ai", box: engineBox(l, f.from), id: r?.id });
   }
   return out.sort((a, b) => a.start - b.start);
 }
@@ -345,7 +350,11 @@ export function MarkedText({ line }: { line: Line }) {
     const ap = applied.find((m) => m.start <= a && b <= m.end);
     const t = tm.find((m) => m.start < m.end && m.start <= a && b <= m.end);
     let node: React.ReactNode = text;
-    if (d) node = <span className={markClass(d.level)} title={markHover(d)}>{node}</span>;
+    // What the AI (or a code check) reads there, small above the word, so the fix is seen
+    // without opening the line (the owner, 23.12.2026).
+    if (d) node = d.ai && b === d.end
+      ? <ruby className="ai-ruby"><span className={markClass(d.level)} title={markHover(d)}>{node}</span><rt className={`ai-to ai-to-${d.level}`}>{plainOf(d.ai.to)}</rt></ruby>
+      : <span className={markClass(d.level)} title={markHover(d)}>{node}</span>;
     else if (ap) node = <span className={appliedClass(ap)} title={appliedTitle(ap)}>{node}</span>;
     if (t) node = <span className={`tmark-text tmark-${t.kind}`} title={markTitle(t)}>{node}</span>;
     out.push(<span key={`s${i}`}>{node}</span>);

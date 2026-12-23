@@ -2216,10 +2216,16 @@ def review_page(slug: str, page: int, asked_by: str | None = None) -> dict:
     if error:
         volume.commit()
         return {"error": error, "usd": usd, "month_usd": round(spent + usd, 4), "cap_usd": asst.CAP_USD}
-    # Nothing goes into the page by itself (the owner, 15.12.2026): every correction waits in the
-    # review table, and in the editor's marks, for the owner to take it (review/decide).
+    # The AI's offers go into the lines at once, each undoable (the owner, 23.12.2026: "להכניס
+    # מיד עם ביטול"); its doubts wait for the owner (review.auto_apply). Earlier (15.12.2026):
+    # nothing went in by itself.
+    from maatik_engine import review as rv
+
     volume.reload()
     cur = _read_json(path) or pg
+    if rv.auto_apply(review, cur):
+        cur["revision"] += 1
+        _write_json(path, cur)
     review["revision"] = cur["revision"]
     d = _review_dir(slug)
     d.mkdir(parents=True, exist_ok=True)
@@ -2229,6 +2235,27 @@ def review_page(slug: str, page: int, asked_by: str | None = None) -> dict:
     _write_json(old, review)
     volume.commit()
     return {"review": review, "usd": usd, "month_usd": round(spent + usd, 4), "cap_usd": asst.CAP_USD}
+
+
+@app.function(image=assistant_image, volumes={DATA.as_posix(): volume}, timeout=120)
+def auto_apply_page(slug: str, page: int) -> dict:
+    """Put the AI's offers of a page's last review into its lines now, as review_page does since
+    23.12.2026 (for a review made before). No AI call. Returns how many went in."""
+    from maatik_engine import review as rv
+
+    volume.reload()
+    path, rev_path = _page_dir(slug) / f"{page:04d}.json", _review_dir(slug) / f"{page:04d}.json"
+    pg, review = _read_json(path), _read_json(rev_path)
+    if pg is None or review is None:
+        return {"error": "no page or no review"}
+    n = rv.auto_apply(review, pg)
+    if n:
+        pg["revision"] += 1
+        _write_json(path, pg)
+    review["revision"] = pg["revision"]
+    _write_json(rev_path, review)
+    volume.commit()
+    return {"applied": n, "left": sum(1 for it in review.get("items", []) if it.get("status") == "suggested")}
 
 
 REVIEW_BATCH_CHUNK = 3  # 3 pages at a time (each page runs up to 6 Claude bands), checking the monthly cap between chunks
