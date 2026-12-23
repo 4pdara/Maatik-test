@@ -45,6 +45,8 @@ jobs:
       - run: node scripts/e2e/scan.test.mjs
       - run: node scripts/e2e/tabs.test.mjs
       - run: node scripts/e2e/stay.test.mjs
+      # Sorting the manuscripts list (23.12.2026), with screenshots at 390, 1100 and 1440.
+      - run: SHOTS=$PWD/ai-marks node scripts/e2e/sort.test.mjs
       - run: |
           MOCK_BUSY=1 MOCK_SUSPECT=off MOCK_PORT=8766 python scripts/e2e/mock_engine.py > mock-busy.log 2>&1 &
           MAATIK_REQUIRE_PASSWORD=1 MAATIK_ENGINE_URL=http://127.0.0.1:8766 npx next start -p 3102 > next-busy.log 2>&1 &

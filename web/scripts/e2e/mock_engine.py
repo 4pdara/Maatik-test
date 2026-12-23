@@ -249,10 +249,15 @@ class H(BaseHTTPRequestHandler):
             out["manuscripts"] = [{"slug": "demo", "name": MS["name"], "script_type": MS["script_type"], "training_permission": "owner"}]
             return self.send(200, out)
         if p.endswith("/error-report"): return self.send(404, {"detail": "no report yet"})
+        # The sort times (23.12.2026): demo is the one changed last, so it stays first by default.
         if p == "/v1/manuscripts": return self.send(200, [dict(MS, pages=1, approved=1, lines=4, reads_with="general:v2",
+                 created_at="2026-12-10T08:00:00+00:00", updated_at="2026-12-23T09:00:00+00:00",
                  progress={"first": 1, "lines": 4 * len(PAGES), "approved": 1, "recognized": len(PAGES), "off_pages": [1, 3] if os.environ.get("MOCK_SUSPECT") == "off" else []}),
-            {"slug": "cal", "name": "מכויל", "active_model": "v1", "reads_with": "general:v2", "pages": 3},
-            {"slug": "scr", "name": "סוג כתב", "active_model": None, "reads_with": "script-moroccan:v1", "pages": 2},
+            {"slug": "cal", "name": "מכויל", "active_model": "v1", "reads_with": "general:v2", "pages": 3,
+             "created_at": "2026-12-01T08:00:00+00:00", "updated_at": "2026-12-20T09:00:00+00:00",
+             "progress": {"first": None, "lines": 10, "approved": 10, "recognized": 1, "off_pages": []}},
+            {"slug": "scr", "name": "סוג כתב", "active_model": None, "reads_with": "script-moroccan:v1", "pages": 2,
+             "created_at": "2026-12-15T08:00:00+00:00", "updated_at": "2026-12-16T09:00:00+00:00"},
             {"slug": "bas", "name": "בסיס", "active_model": None, "reads_with": "base:ppocrv6-small", "pages": 1}])
         if p == "/v1/manuscripts/demo": return self.send(200, dict(MS, deleted_pages=DELETED))
         if p == "/v1/manuscripts/demo/pages":

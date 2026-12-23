@@ -3629,6 +3629,17 @@ def api():
         save_page_index()
         return {s: n for s, n in out.items() if n}
 
+    def last_change(d: Path) -> str | None:
+        """When the manuscript or one of its pages last changed (ISO, UTC), for sorting the home
+        page. The pages' times come from the page index, which already holds each page file's time
+        (page_index.pages ran just before), so no page is read or looked at again here."""
+        times = [e["sig"][1] for k, e in (page_index.entries or {}).items() if k.startswith(d.name + "/")]
+        try:
+            times.append(int((d / "manuscript.json").stat().st_mtime))
+        except OSError:
+            pass
+        return datetime.fromtimestamp(max(times), timezone.utc).isoformat(timespec="seconds") if times else None
+
     @web.get("/v1/manuscripts")
     def list_manuscripts(progress: bool = False):
         """Every manuscript. With `progress`, also what its card on the home page shows
@@ -3649,13 +3660,14 @@ def api():
                 # "script-<type>:vN", "general:vN", or "base:<model>" (see recognize, model "active").
                 reads_with = shared.fallback(SHARED, m, Path("/nonexistent"), f"base:{DEFAULT_MODEL}")[1]
                 row = {"slug": d.name, "name": m.get("name"), "active_model": m.get("active_model"),
-                       "reads_with": reads_with,
+                       "reads_with": reads_with, "created_at": m.get("created_at"),
                        "script_type": m.get("script_type"), "training_permission": m.get("training_permission", "none"),
                        "pages": len(list((d / "pages").glob("[0-9][0-9][0-9][0-9].jpg"))),
                        "numbering": len(m.get("renumbered", []))}
                 if progress:
                     pages = page_index.pages(d.name, d / "pages", deadline)
                     row["progress"] = card(pages) if pages is not None else None
+                    row["updated_at"] = last_change(d)
                 out.append(row)
         if progress:
             save_page_index({r["slug"] for r in out})

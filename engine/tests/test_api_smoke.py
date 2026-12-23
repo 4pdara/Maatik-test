@@ -123,6 +123,30 @@ def test_home_page_asks_once(client):
     assert client.get(url).json()[0]["progress"]["first"] is None
 
 
+def test_home_page_sort_times(client):
+    """The home page sorts by when a manuscript was added and when it last changed (23.12.2026):
+    both are in the list with progress; a page saved later makes it newer than its record."""
+    import os
+    from datetime import datetime
+
+    import modal_app as m
+
+    slug = _seed(client)
+    url = "/v1/manuscripts?progress=true"
+    row = client.get(url).json()[0]
+    assert datetime.fromisoformat(row["created_at"])
+    assert "updated_at" not in client.get("/v1/manuscripts").json()[0]
+    first = datetime.fromisoformat(row["updated_at"])
+    # Make every file old, then the page newer than the record (the index keeps settled pages only).
+    ms = m.DATA / "manuscripts" / slug
+    for f in [ms / "manuscript.json", *(ms / "pages").glob("*")]:
+        os.utime(f, (1_000_000_000, 1_000_000_000))
+    os.utime(ms / "pages" / "0001.json", (1_700_000_000, 1_700_000_000))
+    row = client.get(url).json()[0]
+    assert datetime.fromisoformat(row["updated_at"]).timestamp() == 1_700_000_000
+    assert datetime.fromisoformat(row["updated_at"]) < first
+
+
 def test_lighter_copy_of_a_scan(client):
     """size=read: smaller, the same proportions, made once, moved with the page; the scan stays."""
     from PIL import Image
