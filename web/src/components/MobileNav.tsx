@@ -3,7 +3,8 @@
 import { AheadLink, bringSoon, useAhead } from "./AheadLink";
 import { FRESHENED } from "./FreshOnReturn";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { keptFor, renew } from "@/lib/kept-screens";
 import { useEffect, useState } from "react";
 import { ChartColumn, Ellipsis, Library, PenLine, Zap } from "lucide-react";
 
@@ -19,20 +20,28 @@ const HIDDEN = [/^\/login/, /^\/join/];
 
 /** Brings the bar's screens ahead once the present one is calm, so that a tap on them opens at once
  *  (the owner, 22.12.2026: the statistics and "more" opened slowly). Once in the layout.
- *  The list also while it is shown: a refresh makes the router forget it, and going into a
- *  manuscript and straight back would wait. */
+ *  The list also while it is shown: going into a manuscript and straight back would wait. */
+const OLD_MS = 5 * 60_000;
 function BringTabs() {
   const path = usePathname() ?? "/";
   const ahead = useAhead();
+  const router = useRouter();
   useEffect(() => {
     if (HIDDEN.some((re) => re.test(path)) || document.querySelector("[data-no-nav]")) return;
-    const hrefs = ["/", "/more", "/stats", "/quick"].filter((h) => h === "/" || h !== path);
+    // The engine answers one request at a time, so the quick ones first.
+    const hrefs = ["/more", "/stats", "/", "/quick"].filter((h) => h !== path);
     // And the screens under "more", from there: only those this person has.
     if (path === "/more") hrefs.push(...[...document.querySelectorAll("a.mrow")].map((a) => a.getAttribute("href")!));
+    // A copy that is getting old is renewed meanwhile, also when the person comes back to this window.
+    const old = () => { if (!document.hidden) hrefs.forEach((h) => { if ((keptFor(h) ?? 0) > OLD_MS) renew(router, h); }); };
+    const calm = setTimeout(old, 1500);
+    document.addEventListener("visibilitychange", old);
     let stop = bringSoon(hrefs, ahead, 200);
+    // The list itself, for coming back to it: later, so that opening the site does not ask for it twice.
+    const list = path === "/" ? setTimeout(() => ahead("/"), 4000) : undefined;
     const again = () => { stop(); stop = bringSoon(hrefs, ahead, 200); };
     addEventListener(FRESHENED, again);
-    return () => { stop(); removeEventListener(FRESHENED, again); };
+    return () => { stop(); clearTimeout(calm); clearTimeout(list); document.removeEventListener("visibilitychange", old); removeEventListener(FRESHENED, again); };
   }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }

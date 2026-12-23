@@ -1,6 +1,6 @@
 """Fake engine for the editor tests (web/scripts/e2e) and screenshots: one manuscript ("demo"),
 synthetic pages, saves kept in memory. No real manuscript. Serves 127.0.0.1:8765 (or MOCK_PORT)."""
-import io, json, os, re, sys, time
+import io, json, os, re, sys, threading, time
 from time import sleep
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[3] / "engine"))
@@ -42,6 +42,8 @@ TRAIN = {}
 UP = []
 TURNED = set()
 FAILED = []
+QUEUE = [0.0]
+ONE = threading.Lock()
 PAGE = {"schema_version": 1, "revision": 3, "image": {"file": "0001.jpg", "width": W, "height": H},
         "lines": [line(i) for i in range(4)]}
 _w = line(3); _w2 = dict(line(3), id="l_00000000000a", order=4, text="ונחלתנו", engine_text="ונחלתנו")
@@ -162,11 +164,16 @@ class H(BaseHTTPRequestHandler):
         # For loading.test.mjs: /mock/slow/<seconds> makes the lists slow; /mock/asked says what was asked since.
         if p.startswith("/mock/slow/"):
             SLOW[0] = float(p.rsplit("/", 1)[1]); ASKED.clear(); return self.send(200, {})
+        # /mock/queue/<seconds>: as the real engine, one request at a time, each taking this long.
+        if p.startswith("/mock/queue/"):
+            QUEUE[0] = float(p.rsplit("/", 1)[1]); return self.send(200, {})
         if p == "/mock/asked": return self.send(200, ASKED)
         # /mock/stuck/<end of a path>: the next request for it is never answered (as seen live, 22.12.2026).
         if p.startswith("/mock/stuck/"): STUCK.append(p[len("/mock/stuck"):]); return self.send(200, {})
         ASKED.append(self.path)
         if STUCK and p.endswith(STUCK[0]): STUCK.clear(); sleep(40); return
+        if QUEUE[0]:
+            with ONE: sleep(QUEUE[0])
         if SLOW[0] and re.match(r"^/v1/(manuscripts(/demo(/pages)?)?|stats)$", p): sleep(SLOW[0])
         if p == "/v1/users": return self.send(200, [usr.public(u) for u in USERS.values()])
         m = re.match(r"^/v1/users/([a-z0-9._-]+)$", p)
