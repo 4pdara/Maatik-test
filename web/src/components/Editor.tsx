@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ListChecks, ScanLine, ScanSearch, Sparkles, Check, CheckCheck, ClipboardPaste, Eraser, PenLine, ChevronLeft, ChevronRight, CircleHelp, Combine, Crop, ListOrdered, CircleDashed, Download, Eye, FileText, Keyboard, Plus, Scissors, Search, SkipBack, Strikethrough, Trash2, ZoomIn, ZoomOut, Undo2 } from "lucide-react";
 import { PAGE_OFF_LINES, PAGE_OFF_SHARE, suspectPlacement } from "@/lib/placement";
-import { addToDictionary, cutAndReadLines, decideReview, EngineError, getManuscript, getPage, getPages, getReview, imageUrl, markTranscription, newLineId, pastePageTranscription, readSideways, realignPage, recognizePage, rereadLineBox, savePage, waitForJob, type AssistantAction, type Review } from "@/lib/api";
+import { addToDictionary, cutAndReadLines, decideReview, EngineError, getManuscript, getPage, getPages, getReview, imageUrl, lightImageUrl, markTranscription, newLineId, pastePageTranscription, readSideways, realignPage, recognizePage, rereadLineBox, savePage, waitForJob, type AssistantAction, type Review } from "@/lib/api";
 import { bringPage, forgetPage, keepPage, keptPage } from "@/lib/page-ahead";
 import { broughtBefore, useAhead } from "./AheadLink";
 import { afterTheirLine, hasTwoColumns, gutterX, isTwoColumns, pagesOfScan, addArea, clampPoint, columnGaps, columnOrder, inColumnOrder, movedBaselineEnd, removeArea, slantedFrame, columnKinds, drawnLine, lineBox, mergedGeometry, readingPair, splitGeometry, splitText, windowGroups } from "@/lib/geometry";
@@ -13,7 +13,7 @@ import type { Line, Manuscript, Page, PageSummary, Point, Region, TextMarkKind }
 import { carryMarks, joinMarks, pieceMarks, toggleMark, TEXT_MARK_LABEL } from "@/lib/textmarks";
 import { DoubtContext, dictionaryOnly, firstDoubtSpan, formOf, spanBox, wordMarks, type AiApplied, type AiSuggestion, type DoubtMap } from "./doubt";
 import { ScanView, boxOf, quadFrom, quadOf, type Quad } from "./ScanView";
-import { StripScan, useLoadedImage } from "./StripView";
+import { StripScan, useScan } from "./StripView";
 import { ToolBelt, ToolStrip, useBars, useToolbox, type Tool, type ToolGroup } from "./Toolbox";
 import { LAST_KEY } from "./MobileNav";
 import { Sheet } from "./MobileMenu";
@@ -1356,10 +1356,10 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   // 15.12.2026: line facing line there is much nicer than the line view, and two were confusing).
   useEffect(() => { if (wide && mode !== "side") setMode("side"); }, [wide, mode]);
 
-  const scanImg = useLoadedImage(scanSrc);
+  const { scan: scanImg, src: shownSrc } = useScan(scanSrc, view === "original" ? lightImageUrl(slug, pageNo, manuscript.numbering) : null, page?.image ?? null);
   // What can wait asks the engine only once the scan is here (22.12.2026): the kept guess of the
   // writer; the manuscript's pages again, when this screen was brought ahead; and the pages beside
-  // this one (screen, text, the next one's scan), so that moving to them does not wait.
+  // this one (screen, text, the light copy of the scan), so that moving to them does not wait.
   const scanHere = scanImg !== null;
   const ahead = useAhead();
   useEffect(() => {
@@ -1371,9 +1371,9 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
       for (const n of saving ? [] : [nextPage, prevPage]) {
         if (n === null || !alive) continue;
         ahead(`/m/${slug}/p/${n}`);
+        if (view === "original") new Image().src = lightImageUrl(slug, n, manuscript.numbering);
         await bringPage({ slug, page: n, numbering: manuscript.numbering });
       }
-      if (nextPage && view === "original" && !saving && alive) new Image().src = imageUrl(slug, nextPage, manuscript.numbering);
       if (alive && !saving) ahead(`/m/${slug}`);
       if (alive && (openedBefore || broughtBefore(`/m/${slug}/p/${pageNo}`, 0))) {
         try {
@@ -1677,7 +1677,7 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
             {windowsBanner}
             {active ? (
               <>
-                <StripScan src={scanSrc} lines={lines} index={idx} onGo={go} marks={showMarks} onMarks={changeMarks}>
+                <StripScan img={scanImg} lines={lines} index={idx} onGo={go} marks={showMarks} onMarks={changeMarks}>
                   <LineField {...fieldProps} size={fsize} onSize={changeFsize} />
                 </StripScan>
                 <LineActions {...actionProps} fixedBar onNext={() => go(idx + 1)} slim={wide || bars}
@@ -1701,7 +1701,7 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
           <PagePanel tab={panelTab} onTab={setPanelTab} tools={wide ? (confirmPage ? pageTools : null) : pageTools} approved={approved} total={lines.length}
                      text={<PageText lines={lines} activeId={activeId} onPick={pickLine} />}
                      scan={<div className="flex h-[70dvh] min-h-[420px] flex-col">
-                       <ScanView src={scanSrc} width={page.image.width} height={page.image.height} lines={lines}
+                       <ScanView src={shownSrc} width={page.image.width} height={page.image.height} lines={lines}
                                  activeId={activeId} zoom={1} showOrder={showOrder} ordSize={ordSize} marks={showMarks} drawing={null}
                                  onPick={pickLine} onPoint={() => {}} />
                      </div>} />
@@ -1745,7 +1745,7 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
               </span>
             </div>
             {toolBanners}
-            <ScanView src={scanSrc} width={page.image.width} height={page.image.height} lines={lines}
+            <ScanView src={shownSrc} width={page.image.width} height={page.image.height} lines={lines}
                       activeId={activeId} zoom={zoom} onZoom={changeZoom} showOrder={showOrder || tool === "order"} ordSize={ordSize} marks={showMarks} drawing={drawing ?? (tool === "split" ? [] : null)} frameRef={scanBox}
                       follow={false}
                       onPick={pickLine} onPoint={(pt) => (tool === "split" ? splitAt(pt) : addPoint(pt))}

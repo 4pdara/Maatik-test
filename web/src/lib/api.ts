@@ -30,6 +30,12 @@ export const imageUrl = (slug: string, page: number, numbering = 0) =>
 export const thumbUrl = (slug: string, page: number, numbering = 0) =>
   `/api/engine/v1/manuscripts/${slug}/pages/${page}/thumb${numbering ? `?v=${numbering}` : ""}`;
 
+/** A lighter copy of the scan (about a sixth of the size), for the screen until the scan is here. */
+export const lightImageUrl = (slug: string, page: number, numbering?: number) => {
+  const u = imageUrl(slug, page, numbering);
+  return `${u}${u.includes("?") ? "&" : "?"}size=read`;
+};
+
 export const getPage = (slug: string, page: number) => call<Page>(`v1/manuscripts/${slug}/pages/${page}`);
 
 export const getPages = (slug: string) => call<PageSummary[]>(`v1/manuscripts/${slug}/pages`);

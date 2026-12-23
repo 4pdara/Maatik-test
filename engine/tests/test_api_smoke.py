@@ -117,6 +117,35 @@ def test_home_page_asks_once(client):
     assert client.get(url).json()[0]["progress"]["first"] is None
 
 
+def test_lighter_copy_of_a_scan(client):
+    """size=read: smaller, the same proportions, made once, moved with the page; the scan stays."""
+    from PIL import Image
+
+    import modal_app as m
+
+    slug = _seed(client)
+    scan = m._page_dir(slug) / "0001.jpg"
+    Image.effect_noise((3000, 4200), 60).convert("RGB").save(scan, "JPEG", quality=90)
+    before = scan.read_bytes()
+    url = f"/v1/manuscripts/{slug}/pages/1/image"
+    r = client.get(url + "?size=read")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+    with Image.open(io.BytesIO(r.content)) as im:
+        assert im.size == (1429, 2000)
+    assert len(r.content) < len(before) / 2
+    copy = m._page_dir(slug) / "0001.read.webp"
+    made = copy.stat().st_mtime_ns
+    assert client.get(url + "?size=read").content == r.content and copy.stat().st_mtime_ns == made
+    assert client.get(url).content == before == scan.read_bytes()
+    from maatik_engine.pagestore import page_files
+
+    assert copy in page_files(m._ms_dir(slug), 1)
+    assert [p["page"] for p in client.get(f"/v1/manuscripts/{slug}/pages").json()] == [1]
+    copy.unlink()
+    scan.write_bytes(b"\xff\xd8 broken")  # no copy can be made: the scan itself is the answer
+    assert client.get(url + "?size=read").content == scan.read_bytes()
+
+
 def test_slow_guess_does_not_hold_the_page_back(client, monkeypatch):
     """The writer's guess waits for another machine; the page's text comes meanwhile."""
     import threading

@@ -439,6 +439,12 @@ def recognize(slug: str, page: int, model: str = "active") -> dict:
                     summary["signatures_job"] = fill_signatures.spawn(slug, [page], "auto").object_id
             else:
                 summary["page_json"] = "kept (page already proofread)"
+        try:  # the lighter copy for the screen, so the first to open the page does not wait for it
+            from maatik_engine import scancopy
+
+            scancopy.make_read_copy(pages / f"{page:04d}.jpg")
+        except Exception as e:  # noqa: BLE001 - made when the page is opened
+            print(f"read copy not made: {type(e).__name__}")
         record.update(status="ok", summary=summary)
     except Exception as e:  # noqa: BLE001 - record the failure, then re-raise
         record.update(status="failed", error=str(e)[:2000])
@@ -3813,9 +3819,10 @@ def api():
         return {"revision": body["revision"], **({"known_words": known_words} if known_words is not None else {})}
 
     @web.get("/v1/manuscripts/{slug}/pages/{page}/image")
-    def get_image(slug: str, page: int, filter: str = "original"):
+    def get_image(slug: str, page: int, filter: str = "original", size: str = "full"):
         """The scan. With `filter`, a filtered copy made on the fly for reading in the editor:
-        nothing is written, and recognition and training always use the scan itself."""
+        nothing is written, and recognition and training always use the scan itself.
+        With size=read, a lighter copy for the screen (maatik_engine/scancopy.py), made once."""
         from maatik_engine import filters as flt
 
         if filter != "original" and filter not in flt.FILTERS:
@@ -3828,6 +3835,18 @@ def api():
             fresh()
         if not path.exists():
             raise HTTPException(status_code=404, detail="no such page")
+        if filter == "original" and size == "read":
+            from maatik_engine import scancopy
+
+            made = scancopy.read_copy_path(path).exists()
+            try:
+                body = scancopy.make_read_copy(path).read_bytes()
+            except Exception as e:  # noqa: BLE001 - the scan itself is always an answer
+                print(f"read copy failed: {type(e).__name__}")
+            else:
+                if not made:
+                    volume.commit()
+                return Response(body, media_type="image/webp")
         if filter == "original":
             return Response(path.read_bytes(), media_type="image/jpeg")
         import cv2

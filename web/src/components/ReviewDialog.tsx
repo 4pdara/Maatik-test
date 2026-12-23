@@ -5,7 +5,7 @@ import { Check, RotateCcw, ScanSearch } from "lucide-react";
 import { EngineError, decideReview, getPage, getReview, startReview, waitForJob, type Review, type ReviewItem } from "@/lib/api";
 import type { Line } from "@/lib/types";
 import { Modal } from "./Modal";
-import { LineCrop, WordCrop, useNarrow } from "./StripView";
+import { LineCrop, WordCrop, useNarrow, type Scan } from "./StripView";
 import { findWords, plainOf, spanBox, ToText } from "./doubt";
 
 const ICON = { size: 18, strokeWidth: 1.5 } as const;
@@ -36,7 +36,7 @@ const ticked = (i: ReviewItem) => i.status === "suggested" && !i.approved_line &
 export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, afterChange, onPickLine, onReview }: {
   slug: string; pageNo: number; lines: Line[]; onClose: () => void;
   /** The page's scan, loaded (null while it loads). */
-  img: HTMLImageElement | null;
+  img: Scan | null;
   /** Save the editor's work before the engine changes the page. True when all is saved. */
   beforeRun: () => Promise<boolean>;
   /** Load the page again after the engine changed it. */
@@ -216,7 +216,7 @@ export function ReviewDialog({ slug, pageNo, lines, img, onClose, beforeRun, aft
 }
 
 type ItemProps = {
-  it: ReviewItem; img: HTMLImageElement | null; line: Line | undefined; box: Box | null; picked: boolean; onToggle: () => void; busy: boolean;
+  it: ReviewItem; img: Scan | null; line: Line | undefined; box: Box | null; picked: boolean; onToggle: () => void; busy: boolean;
   onDecide: (accept: string[], reject: string[]) => void; onPickLine: (n: number) => void;
 };
 

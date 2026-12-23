@@ -141,6 +141,13 @@ def image():
             d.rectangle([x - w, y0 + min(25, (y1 - y0) // 4), x, max(y0 + min(25, (y1 - y0) // 4), y1 - min(10, (y1 - y0) // 4))], fill=(70, 55, 40)); x -= w + 22
     b = io.BytesIO(); im.save(b, "JPEG"); return b.getvalue()
 IMG = image()
+def light():
+    """The lighter copy (engine: scancopy.py): here at 0.6 of the size, so that a mistake in the scale shows."""
+    import io
+    from PIL import Image
+    im = Image.open(io.BytesIO(IMG)); b = io.BytesIO()
+    im.resize((round(im.width * 0.6), round(im.height * 0.6))).save(b, "WEBP", quality=80)
+    return b.getvalue()
 SLOW, ASKED, STUCK = [0.0], [], []
 class H(BaseHTTPRequestHandler):
     def send(self, code, body, ctype="application/json"):
@@ -201,6 +208,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, PAGE)
         if re.match(r"^/v1/manuscripts/demo/pages/\d+/image$", p) and "retry=" not in self.path and len(FAILED) < 2:
             FAILED.append(1); return self.send(503, {"detail": "restarting"})
+        if p.endswith("/image") and "size=read" in self.path: return self.send(200, light(), "image/webp")
         if re.match(r"^/v1/manuscripts/demo/pages/\d+/(image|thumb)$", p): return self.send(200, IMG, "image/jpeg")
         if p.endswith("/models"): return self.send(200, {"active_model": None, "split": None, "versions": []})
         if p.endswith("/training"):

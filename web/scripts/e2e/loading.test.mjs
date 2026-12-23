@@ -69,7 +69,7 @@ async function run(width, height, label) {
   check(at("/pages/3/writer-guess") > at("/pages/3/image"), `${label}: the writer's guess was asked after the scan`);
   const asksOf = async () => (await (await fetch(`${MOCK}/mock/asked`)).json()).filter((p) => p.endsWith("/pages/3/writer-guess?ask=true")).length;
   check(await asksOf() === 0, `${label}: opening a page does not make a new guess of its writer`);
-  check(at("/pages/4/image") > at("/pages/3/image"), `${label}: the next page's scan was brought ahead`);
+  check(at("/pages/4/image") > at("/pages/3/image"), `${label}: the light copy of the next page's scan was brought ahead`);
   if (width > 1000) {
     // A request the engine never answers is asked again, by the browser's calls and by a screen.
     const timed = (path) => page.evaluate(async (p) => { const t = performance.now(); const r = await fetch(p); await r.text(); return [r.status, performance.now() - t]; }, path);
