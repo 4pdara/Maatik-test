@@ -63,6 +63,8 @@ jobs:
           MOCK_REVIEW=1 python scripts/e2e/mock_engine.py > mock-review.log 2>&1 &
           for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8765/ && break; sleep 1; done
           SHOTS=$PWD/ai-marks node scripts/e2e/ai-marks.test.mjs
+          # a computer window narrower than 1280: today's design, not the old line mode (23.12.2026)
+          node scripts/e2e/narrow.test.mjs
       - if: always()
         uses: actions/upload-artifact@v4
         with:

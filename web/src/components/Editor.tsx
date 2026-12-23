@@ -1393,8 +1393,10 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   // on a computer: "all this doubling of the page and the scan and line facing line"; 19.12.2026:
   // the phone too, and so the Android app). The one-line view is left only between the two
   // (a narrow laptop, a tablet on its side), where neither switch is shown.
-  const oneView = wide || bars;
-  useEffect(() => { if (oneView && mode !== "side") setMode("side"); }, [oneView, mode]);
+  // 23.12.2026: also between the two (a window narrower than 1280, a laptop with a scaled screen):
+  // the owner saw the old "line" view come back there and asked for the design as it is now.
+  const oneView = true;
+  useEffect(() => { if (mode !== "side") setMode("side"); }, [mode]);
 
   const { scan: scanImg, src: shownSrc } = useScan(scanSrc, view === "original" ? lightImageUrl(slug, pageNo, manuscript.numbering) : null, page?.image ?? null);
   // What can wait asks the engine only once the scan is here (22.12.2026): the kept guess of the
@@ -1436,7 +1438,7 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   const changeOrdSize = (v: "s" | "m" | "l") => { setOrdSize(v); try { localStorage.setItem("maatik-ord-size", v); } catch { /* no storage */ } };
   const scanWork = drawing !== null || tool === "split" || tool === "order" || !!boxEdit;
   const fullScan = sideView ? sideView === "page" : !bars;
-  const facing = (wide || bars) && mode === "side" && !fullScan && !scanWork;
+  const facing = mode === "side" && !fullScan && !scanWork;
   // Page facing page on a phone (the owner, 23.12.2026: "it means nothing in the app now": the
   // scan's box was filled by its own controls and the notice, and no scan was left). One screen that
   // does not scroll: the scan above, the transcription below, each scrolling in its own half and
@@ -1690,7 +1692,8 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
         {/* On a computer the two views of the page, from the first paint (no flash of the old
             "line" switch while the page loads); elsewhere the mode switch and the bar's icons. */}
         {bars ? viewButtons : <span className="wide-only">{viewButtons}</span>}
-        {!bars && <span className="wide-hide">{modeSwitch}</span>}
+        {/* Between a phone and a wide computer the same two views (no old "line" mode). */}
+        {!bars && <span className="wide-hide">{viewButtons}</span>}
         {/* With the toolbox beside the work these are in it; the bar keeps the view and training. */}
         <span className="wide-hide contents">
         <button className="btn btn-icon" onClick={openSearch} title="חיפוש והחלפה (Alt+F)" aria-label="חיפוש והחלפה"><Search {...ICON} /></button>
