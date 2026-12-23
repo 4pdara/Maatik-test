@@ -66,6 +66,9 @@ for (const [width, height] of [[390, 844], [1100, 820], [1440, 900]]) {
   await page.locator('button[aria-label="כרטיסים"]').click();
   await select.selectOption("updated");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/sort-${width}.png`, fullPage: true });
+  // A JPEG in the log too, for a reader who cannot download the artifact (synthetic list only).
+  const jpeg = await page.screenshot({ type: "jpeg", quality: 55 });
+  console.log(`SHOT-BEGIN sort-${width}`); console.log(jpeg.toString("base64")); console.log(`SHOT-END sort-${width}`);
   check(errors.length === 0, `${width}: no script errors ${errors.join(" | ")}`);
   await b.close();
 }
