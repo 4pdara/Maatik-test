@@ -47,6 +47,9 @@ export interface AiApplied { from: string; to: string; why: string; kind_label: 
  *  AI review's offered corrections, per line id, and its corrections that were taken. */
 export type DoubtMap = {
   marks: Page["doubt"]; known: Set<string>; ai?: Map<string, AiSuggestion[]>; applied?: Map<string, AiApplied[]>;
+  /** false: the engine's own doubt marks are hidden (the switch in the key), the AI's and the code
+   *  checks' stay. onEngine turns them on or off. */
+  engine?: boolean; onEngine?: (on: boolean) => void;
 } | undefined;
 
 /** A crossed-out word as the AI writes it in a correction ("~~אמר~~", rules v2): the text it puts
@@ -131,7 +134,7 @@ export function wordMarks(l: Line, doubt: DoubtMap): Mark[] {
   if (l.region === "decoration") return [];
   // An approved line keeps no doubt of the engine (a person read it), but the AI check reads
   // approved lines too, and what it still offers there is shown (the owner, 13.12.2026).
-  const out: Mark[] = l.source === "engine" && l.status !== "approved" ? dictionaryMarks(l, doubt) : [];
+  const out: Mark[] = l.source === "engine" && l.status !== "approved" && doubt?.engine !== false ? dictionaryMarks(l, doubt) : [];
   // The AI review's corrections still offered on this line, on the words as they read now (the
   // owner, 15.12.2026: the AI marks the words read wrong in the model's own reading, also those
   // the dictionary does not mark). Where one falls on a word the dictionary marked, it takes
@@ -283,6 +286,7 @@ export function scanMarks(l: Line, doubt: DoubtMap): { box: [number, number, num
 
 /** The key to the marks of a line (or a page): each kind that is there, with who marked it. */
 export function MarkKey({ levels, applied, className = "" }: { levels: Set<string>; applied: Set<string>; className?: string }) {
+  const doubt = useContext(DoubtContext);
   const k = (cls: string, label: string) => (
     <span key={cls} className="inline-flex items-center gap-1.5"><span className={`${cls} font-text text-[15px] text-ink`}>מילה</span>{label}</span>);
   const items = [
@@ -294,8 +298,17 @@ export function MarkKey({ levels, applied, className = "" }: { levels: Set<strin
     levels.has("high") && k("doubt-high", "המנוע: כנראה שגוי"),
     levels.has("check") && k("doubt-word", "המנוע: כדאי לבדוק"),
   ].filter(Boolean);
-  if (!items.length) return null;
-  return <div className={`flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted ${className}`} aria-label="מקרא הסימונים">{items}</div>;
+  // The switch for the engine's marks: where it marks something here, or while they are hidden.
+  const hidden = doubt?.engine === false;
+  const sw = doubt?.onEngine && (hidden || levels.has("high") || levels.has("check")) && (
+    <button key="sw" type="button" role="switch" aria-checked={!hidden} onClick={() => doubt.onEngine!(hidden)}
+            className="btn btn-quiet ms-auto min-h-7 gap-1.5 px-1.5 text-[13px] text-muted hover:text-ink"
+            title={hidden ? "להציג שוב את הספקות של המנוע" : "להסתיר את הספקות של המנוע; הסימונים של ה-AI ושל בדיקות הקוד נשארים"}>
+      <span className={`engine-switch ${hidden ? "" : "on"}`} aria-hidden="true" />סימוני המנוע
+    </button>
+  );
+  if (!items.length && !sw) return null;
+  return <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted ${className}`} aria-label="מקרא הסימונים">{items}{sw}</div>;
 }
 
 /** The dictionary's marks only: the words the dictionary and the engine are unsure of. */

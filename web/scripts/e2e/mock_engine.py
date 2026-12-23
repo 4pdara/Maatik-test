@@ -104,6 +104,9 @@ if os.environ.get("MOCK_REVIEW"):
                   _it(5, _l3["id"], "ולחטאתנו", "ולחטאותינו", "missing", "אות חסרה", "לא ברור בסריקה", "suggested", doubt=True, gate="ai_doubt"),
                   _it(6, _l1["id"], "לבה", 'לב"ה', "quotes", "גרשיים", "סימן ראשי התיבות כמו בשאר כתב היד", "accepted",
                       doubt=True, gate="abbreviation")]}
+    # the engine unsure of one word on line 3 (its own doubt, for the switch that hides those marks)
+    _l2["words"] = [{"text": w, "confidence": 0.2 if w == "ולהתיר" else 0.99, "box": None, "alternatives": [], "doubtful": False}
+                    for w in _l2["engine_text"].split(" ")]
     _l1["ai_fixes"] = [{"from": "לבה", "to": 'לב"ה', "kind": "quotes", "at": _now, "by": "owner", "gate": "abbreviation"}]
 if os.environ.get("MOCK_LONG"):
     def _ln(i):

@@ -88,7 +88,7 @@ export function LineField({ line, index, fieldRef, size, onText, onSize, legend 
       )}
       {/* The key to this line's marks, with who marked each (the owner, 23.12.2026), in every layout:
           a phone has no hover. */}
-      {(marks.length > 0 || applied.length > 0) && (
+      {(marks.length > 0 || applied.length > 0 || doubt?.engine === false) && (
         <MarkKey className="pt-1" levels={new Set(marks.map((m) => m.level))} applied={new Set(applied.map((a) => a.source))} />
       )}
       {applied.length > 0 && (

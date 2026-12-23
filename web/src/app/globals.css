@@ -130,6 +130,13 @@ body {
     border-block-end: 2px dotted var(--ink-muted); }
   .fmark-codeapplied { background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: none; border-radius: 3px;
     background-image: radial-gradient(circle, var(--ink-muted) 1px, transparent 1.3px); background-size: 5px 3px; background-repeat: repeat-x; background-position: bottom; }
+  /* The switch that shows or hides the engine's doubt marks (in the key to the marks). */
+  .engine-switch { position: relative; display: inline-block; inline-size: 26px; block-size: 15px; border-radius: 999px;
+    background: var(--line-strong); transition: background .15s; flex: none; }
+  .engine-switch::after { content: ""; position: absolute; inset-block-start: 2px; inset-inline-start: 2px; inline-size: 11px; block-size: 11px;
+    border-radius: 999px; background: #fff; transition: inset-inline-start .15s; }
+  .engine-switch.on { background: var(--accent); }
+  .engine-switch.on::after { inset-inline-start: 13px; }
   /* A code check's doubt (it held the AI back, or offers its own): a double amber line, no fill. */
   .doubt-code { border-block-end: 3.5px double var(--doubt-line); color: var(--ink); padding-inline: 2px; }
   .fmark-code { background: linear-gradient(var(--doubt-line), var(--doubt-line)) bottom / 100% 1.5px no-repeat,

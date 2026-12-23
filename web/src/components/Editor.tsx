@@ -76,7 +76,12 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
     }
     return [m, a];
   }, [aiReview]);
-  const doubtMap: DoubtMap = useMemo(() => (page ? { marks: page.doubt, known, ai: aiMap, applied: appliedMap } : undefined), [page?.doubt, known, aiMap, appliedMap]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The engine's own doubt marks shown or hidden (the owner, 23.12.2026: "להוסיף מתג"): the AI's and
+  // the code checks' marks stay. Kept on this device.
+  const [engineMarks, setEngineMarks] = useState(true);
+  useEffect(() => { try { setEngineMarks(localStorage.getItem("maatik-engine-marks") !== "off"); } catch { /* no storage */ } }, []);
+  const changeEngineMarks = (on: boolean) => { setEngineMarks(on); try { localStorage.setItem("maatik-engine-marks", on ? "on" : "off"); } catch { /* */ } };
+  const doubtMap: DoubtMap = useMemo(() => (page ? { marks: page.doubt, known, ai: aiMap, applied: appliedMap, engine: engineMarks, onEngine: changeEngineMarks } : undefined), [page?.doubt, known, aiMap, appliedMap, engineMarks]); // eslint-disable-line react-hooks/exhaustive-deps
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>("strip");

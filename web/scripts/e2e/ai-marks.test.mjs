@@ -88,6 +88,26 @@ async function run(width, height, label) {
   const key = await page.locator('[aria-label="מקרא הסימונים"]').first().innerText({ timeout: 4000 }).catch(() => "");
   check(["הצעה של ה-AI", "ספק של ה-AI", "ספק של בדיקת קוד", "ה-AI שינה", "בדיקת קוד שינתה"].every((t) => key.includes(t)), `${label}: the key names every source (${key.replace(/\s+/g, " ")})`);
   await page.screenshot({ path: `${SHOTS}/list-${label}.png`, fullPage: false });
+  // The switch for the engine's own marks (23.12.2026, "להוסיף מתג"): off hides them, the AI's and
+  // the code checks' stay; kept after a reload; on again shows them.
+  const engineWord = () => row(L3).locator(".doubt-word");
+  check(await engineWord().count() > 0 && (await engineWord().first().innerText()).includes("ולהתיר"), `${label}: the engine's own doubt shows (ולהתיר)`);
+  const sw = page.getByRole("switch", { name: "סימוני המנוע" }).first();
+  check(await sw.getAttribute("aria-checked").catch(() => null) === "true", `${label}: the engine's marks switch is there, on`);
+  await sw.click();
+  await page.waitForTimeout(300);
+  check(await engineWord().count() === 0 && await row(L3).locator(".doubt-ai").count() > 0 && await row(L3).locator(".doubt-code").count() > 0,
+        `${label}: switched off, the engine's mark is gone and the AI's and the code check's stay`);
+  await page.screenshot({ path: `${SHOTS}/engine-off-${label}.png`, fullPage: false });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.locator("textarea").first().waitFor({ timeout: 15000 });
+  await row("l_000000000000").locator("button").first().click();
+  await page.waitForTimeout(500);
+  check(await engineWord().count() === 0, `${label}: still off after a reload`);
+  await page.getByRole("switch", { name: "סימוני המנוע" }).first().click();
+  await page.waitForTimeout(300);
+  check(await engineWord().count() > 0, `${label}: switched on again, the engine's mark is back`);
+
 
   // The line in the field: the same marks behind the text, and under it what the AI changed.
   await r3.locator("button").first().click();
