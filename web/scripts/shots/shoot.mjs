@@ -116,9 +116,7 @@ for (const width of [1440, 390]) {
   await page.waitForTimeout(600);
   await page.screenshot({ path: `${out}/phone-sheet-390.png`, fullPage: false });
   log.push(`phone sheet: old switch ${await page.getByRole("dialog").getByRole("button", { name: "הדף והסריקה", exact: true }).count()}`);
-  await page.getByRole("dialog").getByRole("button", { name: "סגור" }).click().catch(() => {});
-  await page.waitForTimeout(400);
-  await page.getByRole("button", { name: "עמוד מול עמוד", exact: true }).filter({ visible: true }).first().click().catch((e) => log.push(`phone page: ${e.message}`));
+  await page.getByRole("dialog").getByRole("button", { name: "עמוד מול עמוד", exact: true }).click().catch((e) => log.push(`phone page: ${e.message}`));
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `${out}/phone-page-390.png`, fullPage: false });
   log.push(`phone page: sideways ${await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)}`);

@@ -1396,21 +1396,29 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   const [sideView, setSideView] = useState<"page" | "lines" | null>(null);
   useEffect(() => { try { const v = localStorage.getItem("maatik-side-view"); if (v === "page" || v === "lines") setSideView(v); } catch { /* no storage */ } }, []);
   const changeFullScan = (on: boolean) => { setSideView(on ? "page" : "lines"); try { localStorage.setItem("maatik-side-view", on ? "page" : "lines"); } catch { /* */ } };
+  const changeOrder = (on: boolean) => { setShowOrder(on); try { localStorage.setItem("maatik-show-order", on ? "1" : "0"); } catch { /* no storage */ } };
+  const changeOrdSize = (v: "s" | "m" | "l") => { setOrdSize(v); try { localStorage.setItem("maatik-ord-size", v); } catch { /* no storage */ } };
   const scanWork = drawing !== null || tool === "split" || tool === "order" || !!boxEdit;
   const fullScan = sideView ? sideView === "page" : !bars;
   const facing = (wide || bars) && mode === "side" && !fullScan && !scanWork;
-  // The two ways to see "the page and the scan", always in sight (not only in the tools).
+  // Page facing page on a phone (the owner, 23.12.2026: "it means nothing in the app now": the
+  // scan's box was filled by its own controls and the notice, and no scan was left). One screen that
+  // does not scroll: the scan above, the transcription below, each scrolling in its own half and
+  // taking the other with it. While something is done on the scan itself it has the whole screen.
+  const split = bars && mode === "side" && !facing;
+  const scanAlone = split && scanWork && tool !== "order";
+  // The two ways to see "the page and the scan": in the top bar, which is always in sight; on a
+  // phone in its ⋮ (the owner, 23.12.2026: "why must I go all the way up to switch between them").
   const viewButtons = (
     <div className="flex" role="group" aria-label="תצוגת הדף והסריקה">
       {([[true, "עמוד מול עמוד", "כל הסריקה מול כל התעתוק"], [false, "שורה מול שורה", "כל שורה: החיתוך שלה מהסריקה והטקסט שלה צמודים"]] as const).map(([on, label, hint]) => (
-        <button key={label} type="button" title={hint} aria-pressed={fullScan === on} onClick={() => changeFullScan(on)} disabled={scanWork && !on}
+        <button key={label} type="button" title={hint} data-close aria-pressed={fullScan === on} onClick={() => changeFullScan(on)} disabled={scanWork && !on}
                 className={`btn min-h-9 px-3 text-[15px] ${fullScan === on ? "border-accent bg-accent-tint font-semibold" : ""} ${on ? "rounded-e-none" : "rounded-s-none border-s-0"}`}>
           {label}
         </button>
       ))}
     </div>
   );
-  const sideViewSwitch = (wide || bars) && mode === "side" && viewButtons;
   const T = { size: 18, strokeWidth: 1.5, "aria-hidden": true } as const;
   const aiTools: Tool[] = signedIn ? [
     { id: "ai-review", label: "בדיקת AI לעמוד", short: "בדיקת AI", icon: <ScanSearch {...T} />, onClick: () => setReviewOpen(true),
@@ -1482,6 +1490,10 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
       onClick: () => void askPageDoubt(), disabled: doubtBusy,
       hint: "מנהל בלבד. המנוע מסמן מילים שכנראה נקראו לא נכון (באדום) ומילים שכדאי לבדוק (בצהוב). לא רץ לבד אחרי קריאה; קודם מוצגת העלות." }] : []),
     { id: "marks", label: "סימונים על הסריקה", icon: <Eye {...T} />, onClick: () => changeMarks(!showMarks), on: showMarks, hint: "מסגרות השורות וקווי הספק על הסריקה." },
+    ...(split ? [
+      { id: "ord", label: "מספרי שורות על הסריקה", icon: <ListOrdered {...T} />, onClick: () => changeOrder(!showOrder), on: showOrder, hint: "המספר של כל שורה, לידה על הסריקה." },
+      ...(showOrder ? [{ id: "ord-size", label: `גודל המספרים: ${{ s: "קטן", m: "בינוני", l: "גדול" }[ordSize]}`, icon: <ZoomIn {...T} />, onClick: () => changeOrdSize(({ s: "m", m: "l", l: "s" } as const)[ordSize]), hint: "קטן, בינוני, גדול." }] : []),
+    ] : []),
     { id: "layout", label: page?.layout_checked ? "השורות מזוהות נכון ✓" : "סמן: השורות מזוהות נכון", icon: <Check {...T} />, onClick: () => setLayoutChecked(!page?.layout_checked), hint: "עמודים כאלה מלמדים את מודל זיהוי השורות." },
     { id: "undo", label: "בטל את הפעולה האחרונה", icon: <Undo2 {...T} />, onClick: undo, hint: "Ctrl+Z" },
     { id: "export", label: "ייצוא…", icon: <Download {...T} />, onClick: () => setExportOpen(true), hint: "ייצוא עמוד זה בלבד, כל עמוד בקובץ נפרד (ZIP), כל כתב היד, או קריאת המודל." },
@@ -1497,24 +1509,44 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
   const toolbox = wide && page && <ToolStrip ai={aiTools} main={stripMain} more={stripMore} />;
   // On a phone the same tools in one row above the proofreading bar (in the page view, where
   // there is no such bar, right above the bottom bar).
-  const belt = bars && page && <ToolBelt ai={aiTools} groups={toolGroups} more={moreTools} low={mode === "side" || !active} />;
+  // The view switch is in the ⋮ of the top bar and only there.
+  const beltGroups = toolGroups.map((g) => ({ ...g, tools: g.tools.filter((t) => t.id !== "fullscan") }));
+  const belt = bars && page && <ToolBelt ai={aiTools} groups={beltGroups} more={moreTools} low={mode === "side" || !active} />;
 
+  const placementText = (
+    <>
+      ב-<span className="num">{suspectIds.length}</span> מתוך <span className="num">{mainCount}</span> שורות התעתוק לא מתאים למה שהמודל קרא
+      (שורות <span className="num">{suspectIds.map((id) => lines.findIndex((l) => l.id === id) + 1).join(", ")}</span>).
+      זו לא טעות בשורה אחת: כנראה החלוקה של התעתוק לשורות או לעמודים לא מתאימה לעמוד. אל תאשר שורות לפני שזה מסודר.
+    </>
+  );
+  const placementActions = (
+    <span className="flex flex-wrap gap-x-4 gap-y-1">
+      {manuscript.has_transcription && <button className="link font-medium" onClick={() => setRealignAsk(true)}>שבץ מחדש את התעתוק</button>}
+      <button className="link" onClick={() => pickLine(suspectIds[0])}>לשורה הראשונה</button>
+      {signedIn && <button className="link" onClick={() => setAssistantOpen(true)}>שאל את העוזר למה</button>}
+    </span>
+  );
   const toolBanners = (
     <>
-      {placementOff && !tool && !realignAsk && (
+      {placementOff && !tool && !realignAsk && !scanAlone && (
+        bars ? (
+          // On a phone one row; what it means and what to do open on a tap: it took the whole screen
+          // (the owner, 23.12.2026).
+          <details className="border-2 border-danger bg-[rgba(155,44,31,0.07)] px-2.5 text-[15px]" role="alert">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 font-semibold text-danger [&::-webkit-details-marker]:hidden">
+              <span className="min-w-0 flex-1">התעתוק זז: <span className="num">{suspectIds.length}</span> שורות לא מתאימות</span>
+              <span className="link font-medium">מה לעשות</span>
+            </summary>
+            <span className="grid gap-1.5 pb-2.5"><span>{placementText}</span>{placementActions}</span>
+          </details>
+        ) : (
         <div className="m-0 grid gap-1.5 border-2 border-danger bg-[rgba(155,44,31,0.07)] px-3 py-2.5 text-[15px]" role="alert">
           <strong className="text-[16.5px] text-danger">השיבוץ של התעתוק בעמוד הזה זז</strong>
-          <span>
-            ב-<span className="num">{suspectIds.length}</span> מתוך <span className="num">{mainCount}</span> שורות התעתוק לא מתאים למה שהמודל קרא
-            (שורות <span className="num">{suspectIds.map((id) => lines.findIndex((l) => l.id === id) + 1).join(", ")}</span>).
-            זו לא טעות בשורה אחת: כנראה החלוקה של התעתוק לשורות או לעמודים לא מתאימה לעמוד. אל תאשר שורות לפני שזה מסודר.
-          </span>
-          <span className="flex flex-wrap gap-x-4 gap-y-1">
-            {manuscript.has_transcription && <button className="link font-medium" onClick={() => setRealignAsk(true)}>שבץ מחדש את התעתוק</button>}
-            <button className="link" onClick={() => pickLine(suspectIds[0])}>לשורה הראשונה</button>
-            {signedIn && <button className="link" onClick={() => setAssistantOpen(true)}>שאל את העוזר למה</button>}
-          </span>
+          <span>{placementText}</span>
+          {placementActions}
         </div>
+        )
       )}
       {realignAsk && !tool && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border border-accent bg-accent-tint px-3 py-2 text-[15px]" role="status">
@@ -1600,13 +1632,13 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
 
   return (
     <DoubtContext.Provider value={doubtMap}>
-    <div className={`flex min-h-dvh flex-col max-lg:overflow-x-clip ${mode === "side" ? "lg:h-dvh" : ""}`}>
+    <div className={`flex flex-col max-lg:overflow-x-clip ${split ? "split-screen" : `min-h-dvh ${mode === "side" ? "lg:h-dvh" : ""}`}`}>
       <TopBar crumbs={crumbs} user={user} back={`/m/${slug}`}
               title={active ? `שורה ${idx + 1} מתוך ${lines.length}` : `עמוד ${pageNo}`}
               subtitle={`${manuscript.name ?? slug} · עמוד ${pageNo}${page ? ` · אושרו ${approved}` : ""} · ${saveText}`}
               icons={mode === "strip" && page ? <button type="button" className="mhead-btn" aria-label="הדף כולו" onClick={() => setPageSheet(true)}><FileText size={22} strokeWidth={1.5} aria-hidden="true" /></button> : null}
               menu={<>
-                {!oneView && modeSwitch}
+                {bars ? viewButtons : !oneView && modeSwitch}
                 <div className="grid grid-cols-2 gap-2">
                   {prevPage ? <Link href={`/m/${slug}/p/${prevPage}`} className="btn"><ChevronRight {...ICON} /> עמוד <span className="num">{prevPage}</span></Link> : <span className="btn opacity-40" aria-hidden>אין עמוד קודם</span>}
                   {nextPage ? <Link href={`/m/${slug}/p/${nextPage}`} className="btn">עמוד <span className="num">{nextPage}</span> <ChevronLeft {...ICON} /></Link> : <span className="btn opacity-40" aria-hidden>אין עמוד הבא</span>}
@@ -1621,7 +1653,7 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
               </>}>
         {/* On a computer the two views of the page, from the first paint (no flash of the old
             "line" switch while the page loads); elsewhere the mode switch and the bar's icons. */}
-        <span className="wide-only">{viewButtons}</span>
+        {bars ? viewButtons : <span className="wide-only">{viewButtons}</span>}
         {!bars && <span className="wide-hide">{modeSwitch}</span>}
         {/* With the toolbox beside the work these are in it; the bar keeps the view and training. */}
         <span className="wide-hide contents">
@@ -1713,18 +1745,20 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
       )}
 
       {page && mode === "side" && (
-        <main className={`${facing ? "px-4 phone:px-2" : "gutter"} grid min-h-0 flex-1 ${facing ? "grid-cols-1" : "grid-cols-[minmax(0,1.85fr)_minmax(400px,1fr)]"} gap-7 py-4 max-lg:grid-cols-1 lg:grid-rows-[minmax(0,1fr)] bars:pb-[150px]`}>
-          <section className={`flex min-h-0 min-w-0 flex-col gap-3 max-lg:h-[48dvh] ${facing ? "hidden" : ""}`} aria-label="הסריקה">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <main className={split ? "split-main" : `${facing ? "px-4 phone:px-2" : "gutter"} grid min-h-0 flex-1 ${facing ? "grid-cols-1" : "grid-cols-[minmax(0,1.85fr)_minmax(400px,1fr)]"} gap-7 py-4 max-lg:grid-cols-1 lg:grid-rows-[minmax(0,1fr)] bars:pb-[150px]`}>
+          <section className={`flex min-h-0 min-w-0 flex-col ${split ? `split-scan gap-2 ${scanAlone ? "split-alone" : ""}` : "gap-3 max-lg:h-[48dvh]"} ${facing ? "hidden" : ""}`} aria-label="הסריקה">
+            <div className="split-look flex flex-wrap items-center gap-x-3 gap-y-2">
               <ViewSwitch view={view} onChange={changeView} />
               <span className="flex-1" />
+              {/* On a phone these are in the row of tools: here they left no room for the scan. */}
+              {!split && <>
               <label className="inline-flex cursor-pointer items-center gap-2 text-[15px]">
-                <input type="checkbox" className="h-[18px] w-[18px] accent-[var(--accent)]" checked={showOrder} onChange={(e) => { setShowOrder(e.target.checked); try { localStorage.setItem("maatik-show-order", e.target.checked ? "1" : "0"); } catch { /* no storage */ } }} />
+                <input type="checkbox" className="h-[18px] w-[18px] accent-[var(--accent)]" checked={showOrder} onChange={(e) => changeOrder(e.target.checked)} />
                 מספרי שורות
               </label>
               {showOrder && (
                 <select className="border border-line bg-surface px-1.5 py-1 text-[14px]" value={ordSize} aria-label="גודל מספרי השורות"
-                        onChange={(e) => { const v = e.target.value as "s" | "m" | "l"; setOrdSize(v); try { localStorage.setItem("maatik-ord-size", v); } catch { /* no storage */ } }}>
+                        onChange={(e) => changeOrdSize(e.target.value as "s" | "m" | "l")}>
                   <option value="s">קטנים</option>
                   <option value="m">בינוניים</option>
                   <option value="l">גדולים</option>
@@ -1740,6 +1774,7 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
                        onChange={(e) => { setTogether(e.target.checked); try { localStorage.setItem("maatik-scroll-together", e.target.checked ? "1" : "0"); } catch { /* */ } }} />
                 גלילה משותפת
               </label>
+              </>}
               <span className="inline-flex items-center">
                 <button className="btn btn-icon btn-quiet" onClick={() => changeZoom(Math.max(0.5, Math.round((zoom - 0.25) * 100) / 100))} aria-label="הקטן" disabled={zoom <= 0.5}><ZoomOut {...ICON} /></button>
                 <button type="button" className="btn btn-quiet num eyebrow min-h-8 px-1.5 text-center" onClick={() => changeZoom(1)}
@@ -1747,7 +1782,7 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
                 <button className="btn btn-icon btn-quiet" onClick={() => changeZoom(Math.min(4, Math.round((zoom + 0.25) * 100) / 100))} aria-label="הגדל" disabled={zoom >= 4}><ZoomIn {...ICON} /></button>
               </span>
             </div>
-            {toolBanners}
+            {split ? scanWork && <div className="split-notes">{toolBanners}</div> : toolBanners}
             <ScanView src={shownSrc} width={page.image.width} height={page.image.height} lines={lines}
                       activeId={activeId} zoom={zoom} onZoom={changeZoom} showOrder={showOrder || tool === "order"} ordSize={ordSize} marks={showMarks} drawing={drawing ?? (tool === "split" ? [] : null)} frameRef={scanBox}
                       follow={false}
@@ -1760,16 +1795,17 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
                       onBox={(b) => setBoxEdit((x) => (x ? { ...x, box: b } : x))} />
           </section>
 
-          <section className="flex min-h-0 min-w-0 flex-col gap-3" aria-label="התעתוק">
+          <section className={`flex min-h-0 min-w-0 flex-col ${split ? `split-text gap-2 ${scanAlone ? "hidden" : ""}` : "gap-3"}`} aria-label="התעתוק">
             {/* One bar above the lines (the page's tools in one menu), so the text stays level with the scan. */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            {!split && <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               {/* The scan's look stays where it is in "page facing page" (on the scan's side, the
                   right), so nothing moves when the view changes (the owner, 15.12.2026). */}
               {facing && <ViewSwitch view={view} onChange={changeView} />}
-              {(!wide && sideViewSwitch) || (!facing && <span className="subtitle">התעתוק</span>)}
+              {!facing && <span className="subtitle">התעתוק</span>}
               {realColumns && <span className="eyebrow">שני טורים: ימין לפני שמאל</span>}
               <span className="flex-1" />
-              {!wide && <>
+              {/* On a phone both are in the row of tools below, one tap away. */}
+              {!wide && !bars && <>
               <label className="inline-flex cursor-pointer items-center gap-2 text-[15px]" title="מה המודל קרא בעצמו, לפני ההגהה והתעתוק">
                 <input type="checkbox" className="h-[18px] w-[18px] accent-[var(--accent)]" checked={showModel} onChange={(e) => changeShowModel(e.target.checked)} />
                 מה המודל קרא <span className="num eyebrow">({modelDiffers})</span>
@@ -1799,8 +1835,10 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
                   onClick: () => setLayoutChecked(!page.layout_checked), hint: "עמודים כאלה ילמדו את מודל זיהוי השורות" },
               ]} />
               </>}
-            </div>
+            </div>}
             {facing && toolBanners}
+            <div className={split ? "split-notes" : "contents"}>
+            {split && !scanWork && toolBanners}
             {windows.length > 0 && (
               <p className="m-0 text-[15px] text-muted">
                 שורות <span className="num">{windows.map((g) => g.map((id) => lines.findIndex((l) => l.id === id) + 1).join("+")).join(", ")}</span> נחתכו בגלל חלון בכתב.{" "}
@@ -1836,7 +1874,8 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
                 <button className="btn" onClick={stopPicking}>ביטול</button>
               </div>
             )}
-            <LineList lines={lines} kinds={shownKinds} activeId={picking ? null : activeId} showModel={showModel} listRef={listBox}
+            </div>
+            <LineList inner={split} lines={lines} kinds={shownKinds} activeId={picking ? null : activeId} showModel={showModel} listRef={listBox}
                       picked={picking ? picked : null} onTogglePick={togglePick}
                       onPick={pickLine} facing={facing ? scanImg : undefined} marks={showMarks}
                       side={facing && wide && active ? (

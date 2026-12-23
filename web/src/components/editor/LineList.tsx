@@ -10,12 +10,14 @@ import { appliedMarks, DoubtContext, MarkedText, MarkKey, wordMarks } from "../d
 import { LineCrop, ZoomLineCrop, useNarrow, type Scan } from "../StripView";
 import { modelName } from "@/lib/modelName";
 
-export function LineList({ lines, kinds, activeId, onPick, editor, side, showModel, listRef, picked = null, onTogglePick, facing, marks = true }: {
+export function LineList({ lines, kinds, activeId, onPick, editor, side, showModel, listRef, picked = null, onTogglePick, facing, marks = true, inner = false }: {
   lines: Line[]; kinds: Map<string, "full" | "R" | "L">; activeId: string | null; showModel: boolean;
   /** Line facing line (a computer, the page and the scan): each row is the line cut from the scan,
    *  on the right where the scan always was, with its text beside it (the owner, 13.12.2026).
    *  undefined: the plain list beside the whole scan. null: the scan is still loading. */
   facing?: Scan | null; marks?: boolean;
+  /** The list scrolls in its own box on a phone too (page facing page), and not with the page. */
+  inner?: boolean;
   listRef: React.MutableRefObject<HTMLDivElement | null>;
   onPick: (id: string) => void; editor: React.ReactNode;
   /** Line facing line on a computer: the active line's reading suggestions, in the column beside
@@ -51,7 +53,7 @@ export function LineList({ lines, kinds, activeId, onPick, editor, side, showMod
     for (const a of appliedMarks(l, doubt)) applied.add(a.source);
   }
   return (
-    <div ref={list} className="min-h-0 flex-1 overflow-auto border-t border-line max-lg:overflow-visible">
+    <div ref={list} className={`min-h-0 flex-1 overflow-auto border-t border-line ${inner ? "overscroll-contain" : "max-lg:overflow-visible"}`}>
       <MarkKey className="border-b border-line px-2 py-1.5" levels={levels} applied={applied} />
       {lines.map((l, i) => {
         const k = kinds.get(l.id) ?? "full";

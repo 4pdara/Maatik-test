@@ -29,12 +29,15 @@ export function useScrollSync(
       if (L!.scrollHeight <= L!.clientHeight) return;
       const lt = L!.getBoundingClientRect();
       const mid = lt.top + lt.height / 2;
+      // The scan above the list (a phone): the row that is in the middle, even when the row being
+      // edited is taller than the list, and its line in the middle of the scan.
+      const above = S!.getBoundingClientRect().bottom <= lt.top + 4;
       let bestId = "", bestFrac = 0.5, bestD = Infinity;
       L!.querySelectorAll<HTMLElement>("[data-id]").forEach((row) => {
         const r = row.getBoundingClientRect();
         const c = r.top + r.height / 2;
-        const d = Math.abs(c - mid);
-        if (d < bestD) { bestD = d; bestId = row.dataset.id ?? ""; bestFrac = (c - lt.top) / lt.height; }
+        const d = above ? Math.max(r.top - mid, mid - r.bottom, 0) : Math.abs(c - mid);
+        if (d < bestD) { bestD = d; bestId = row.dataset.id ?? ""; bestFrac = above ? 0.5 : (c - lt.top) / lt.height; }
       });
       const line = byId.get(bestId);
       if (!line) return;

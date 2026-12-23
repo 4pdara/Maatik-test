@@ -48,7 +48,8 @@ export function useScan(whole: string, light: string | null, size: { width: numb
     const bringWhole = () => stops.push(loadPicture(whole, (el) => setGot({ el, src: whole, of: whole, whole: true })));
     if (light) {
       stops.push(loadPicture(light, (el) => {
-        setGot({ el, src: light, of: whole, whole: false });
+        // Brought at a second try: from that address, or the picture on screen stays broken.
+        setGot({ el, src: el.src.endsWith(light) ? light : el.src, of: whole, whole: false });
         const t = setTimeout(bringWhole, WHOLE_AFTER_MS);
         stops.push(() => clearTimeout(t));
       }));
