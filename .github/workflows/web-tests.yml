@@ -47,7 +47,7 @@ jobs:
       - run: node scripts/e2e/stay.test.mjs
       - run: |
           MOCK_BUSY=1 MOCK_SUSPECT=off MOCK_PORT=8766 python scripts/e2e/mock_engine.py > mock-busy.log 2>&1 &
-          MAATIK_ENGINE_URL=http://127.0.0.1:8766 npx next start -p 3102 > next-busy.log 2>&1 &
+          MAATIK_REQUIRE_PASSWORD=1 MAATIK_ENGINE_URL=http://127.0.0.1:8766 npx next start -p 3102 > next-busy.log 2>&1 &
           for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:3102/login && break; sleep 1; done
           BASE=http://127.0.0.1:3102 node scripts/e2e/stats.test.mjs
       - run: |
