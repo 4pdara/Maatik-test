@@ -2515,10 +2515,21 @@ def api():
         return name
 
     from maatik_engine import api_people
+    from maatik_engine.kept_files import KeptFiles
+
+    # What the many small files say: the statistics (activity, trainings, the assistant's use), and
+    # the runs of every manuscript, for the cost estimates.
+    kept_small = KeptFiles(DATA / "cache" / "kept-small.json", DATA)
+    kept_runs = KeptFiles(DATA / "cache" / "kept-runs.json", DATA)
+
+    def save_kept() -> None:
+        if kept_small.save() | kept_runs.save():
+            volume.commit()
 
     api_people.register(web, DATA=DATA, ACTIVITY=ACTIVITY, SLUG_RE=SLUG_RE, volume=volume, fresh=fresh,
                         actor=actor, log=log, require_admin=require_admin, load_users=load_users,
-                        save_users=save_users, read_json=_read_json, write_json=_write_json)
+                        save_users=save_users, read_json=_read_json, write_json=_write_json,
+                        kept=kept_small, save_kept=save_kept)
 
     def check_slug(slug: str) -> None:
         if not SLUG_RE.match(slug):
@@ -3096,7 +3107,7 @@ def api():
     def _logged_runs(paths, kinds: set[str]) -> list[dict]:
         from maatik_engine import runlog
 
-        return [r for path in paths for r in runlog.read(path)
+        return [r for path in paths for r in runlog.read(path, kept_runs)
                 if r.get("kind") in kinds and r.get("status") in ("ok", "partial") and r.get("estimated_usd") is not None]
 
     def _doubt_estimate(slug: str) -> dict:
@@ -3138,7 +3149,9 @@ def api():
         fresh()
         if actor(request):
             require_admin(request, load_users())
-        return _doubt_estimate(slug)
+        est = _doubt_estimate(slug)
+        save_kept()
+        return est
 
     @web.post("/v1/manuscripts/{slug}/doubt")
     def start_doubt(slug: str, request: Request):
@@ -4202,7 +4215,7 @@ def api():
             raise HTTPException(status_code=422, detail="השאלה ריקה או ארוכה מדי (עד 1,000 תווים).")
         if not (_page_dir(slug) / f"{page:04d}.json").exists():
             raise HTTPException(status_code=404, detail="העמוד עוד לא זוהה.")
-        spent = asst.month_spent(ASSISTANT_USAGE)
+        spent = asst.month_spent(ASSISTANT_USAGE, kept=kept_small)
         if spent >= asst.CAP_USD:
             raise HTTPException(status_code=409, detail=f"העוזר הגיע לתקרה החודשית ({asst.CAP_USD:.0f}$).")
         conv = body.get("conversation") or None
@@ -4313,7 +4326,7 @@ def api():
             raise HTTPException(status_code=400, detail="טווח בדיקה לא מוכר.")
         groups = _review_scope_pages(slug)
         target = groups[scope]
-        rows = [r for r in runlog.read(ASSISTANT_USAGE)
+        rows = [r for r in runlog.read(ASSISTANT_USAGE, kept_small)
                 if r.get("kind") == "review" and r.get("model") == REVIEW_MODEL
                 and not r.get("error") and float(r.get("usd") or 0) > 0]
         own = [r for r in rows if r.get("slug") == slug]
@@ -4325,7 +4338,7 @@ def api():
         else:
             # no time from the experiment: it ran in bands, not page by page as the site does
             usd_per_page, sec_per_page, basis = REVIEW_EXPERIMENT_USD_PER_PAGE, None, "experiment"
-        month_usd = asst.month_spent(ASSISTANT_USAGE)
+        month_usd = asst.month_spent(ASSISTANT_USAGE, kept=kept_small)
         remaining_usd = round(max(0.0, asst.CAP_USD - month_usd), 4)
         est_usd = round(usd_per_page * len(target), 2) if usd_per_page is not None else None
         est_minutes = round((sec_per_page * len(target)) / REVIEW_BATCH_CHUNK / 60.0, 1) if sec_per_page is not None and target else None
@@ -4384,7 +4397,7 @@ def api():
         cur = _review_batch_status(slug)
         if cur and cur.get("status") == "running":
             raise HTTPException(status_code=409, detail="בדיקת AI על כתב היד הזה כבר רצה כרגע.")
-        if asst.month_spent(ASSISTANT_USAGE) >= asst.CAP_USD:
+        if asst.month_spent(ASSISTANT_USAGE, kept=kept_small) >= asst.CAP_USD:
             raise HTTPException(status_code=409, detail=f"הגעת לתקרה החודשית של Claude ({asst.CAP_USD:.0f}$).")
         try:
             body = await request.json()
@@ -4428,7 +4441,7 @@ def api():
         name = require_user(request, load_users())
         if not (_page_dir(slug) / f"{page:04d}.json").exists():
             raise HTTPException(status_code=404, detail="העמוד עוד לא זוהה.")
-        if asst.month_spent(ASSISTANT_USAGE) >= asst.CAP_USD:
+        if asst.month_spent(ASSISTANT_USAGE, kept=kept_small) >= asst.CAP_USD:
             raise HTTPException(status_code=409, detail=f"הגעת לתקרה החודשית של בדיקות ה-AI ({asst.CAP_USD:.0f}$).")
         call = review_page.spawn(slug, page, name)
         log(request, "ai_review", slug=slug, page=page)
@@ -4482,7 +4495,8 @@ def api():
         from maatik_engine import assistant as asst
 
         fresh()
-        rep = asst.usage_report(ASSISTANT_USAGE, max(1, min(days, 366)))
+        rep = asst.usage_report(ASSISTANT_USAGE, max(1, min(days, 366)), kept=kept_small)
+        save_kept()
         for slug, row in rep["by_manuscript"].items():
             row["name"] = (_read_json(_ms_dir(slug) / "manuscript.json", {}) or {}).get("name") if SLUG_RE.match(slug) else None
         return rep
