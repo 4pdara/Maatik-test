@@ -56,7 +56,7 @@ image = (
         "cd /app && npm ci --no-audit --no-fund",
         "cd /app && NEXT_TELEMETRY_DISABLED=1 npx next build",
         # The standalone server does not include the static files; copy them next to it.
-        "cp -r /app/.next/static /app/.next/standalone/.next/static",
+        "cp -r /app/.next/static /app/.next/standalone/.next/static && cp -r /app/public /app/.next/standalone/public",
     )
 )
 

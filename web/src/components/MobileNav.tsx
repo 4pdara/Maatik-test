@@ -1,5 +1,6 @@
 "use client";
 
+import { Logo } from "./Logo";
 import { AheadLink, bringSoon, useAhead } from "./AheadLink";
 import { FRESHENED } from "./FreshOnReturn";
 import Link from "next/link";
@@ -93,7 +94,7 @@ export function NavRail() {
   if (hidden) return null;
   return (
     <nav aria-label="ניווט" className="nav-rail">
-      <Link href="/" className="rail-brand">מעתיק</Link>
+      <Link href="/" className="rail-brand"><Logo size={44} />מעתיק</Link>
       {tabs.map((t) => (
         <AheadLink key={t.label} href={t.href} title={t.hint ?? t.label} aria-current={t.on ? "page" : undefined} className="rail-tab">
           <span className="pill"><t.icon size={22} strokeWidth={1.5} aria-hidden="true" /></span>

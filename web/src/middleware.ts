@@ -3,7 +3,7 @@ import { SIGNED_IN } from "@/lib/kept-home";
 import { COOKIE, authOn, readSession } from "@/lib/session";
 
 // Everything except the login and sign-up pages, their form targets and static files needs a session.
-export const config = { matcher: ["/((?!login|join|sw\\.js$|api/login|api/setup|api/join|_next/static|_next/image|icon.svg|favicon.ico).*)"] };
+export const config = { matcher: ["/((?!login|join|sw\\.js$|api/login|api/setup|api/join|_next/static|_next/image|icon.svg|favicon.ico|apple-icon.png|opengraph-image.png|manifest.webmanifest|icons/).*)"] };
 
 export async function middleware(req: NextRequest) {
   if (!authOn()) return NextResponse.next();
