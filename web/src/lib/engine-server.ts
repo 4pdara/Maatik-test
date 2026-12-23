@@ -39,7 +39,40 @@ export async function engineFetch(path: string, init: RequestInit = {}, user?: s
   // Who is acting, for the engine's activity log and permissions. Set only here, on the server.
   headers.delete("X-Maatik-User");
   if (user) headers.set("X-Maatik-User", user);
-  return fetch(`${engineBase()}${path}`, { ...init, headers, cache: "no-store" });
+  const send = (signal?: AbortSignal | null) => fetch(`${engineBase()}${path}`, { ...init, headers, signal, cache: "no-store" });
+  const wait = (init.method ?? "GET") === "GET" ? secondAskAfter(path) : null;
+  return wait === null ? send(init.signal) : firstAnswer(send, wait, init.signal);
+}
+
+/** When to ask a second time for something that is only read: now and then a request to the engine
+ *  is never answered, or its connection drops, while others are answered at once (measured
+ *  22.12.2026: 1 request in a few hundred, up to 280 seconds; the cause is not known). null: never,
+ *  for what is long or costs money. */
+export function secondAskAfter(path: string): number | null {
+  const [name, query = ""] = path.split("?");
+  if (/\/export\.|\/error-report$/.test(name) || /(^|&)ask=true/.test(query)) return null;
+  return /(^|&)progress=true/.test(query) ? 25_000 : 5_000;  // the home page may sum up pages for 20 seconds
+}
+
+/** The first answer of two: the second is sent only if the first has not begun to answer in time
+ *  or its connection failed. The first is not given up, so a slow answer still counts. */
+async function firstAnswer(send: (s: AbortSignal) => Promise<Response>, wait: number, outer?: AbortSignal | null): Promise<Response> {
+  const tries = [new AbortController(), new AbortController()];
+  let won: number | null = null;
+  const ask = (i: number) => send(outer ? AbortSignal.any([outer, tries[i].signal]) : tries[i].signal)
+    .then((r) => { if (won === null) { won = i; tries[1 - i].abort(); } return r; });
+  const first = ask(0);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((ok) => { timer = setTimeout(() => ok("late"), wait); });
+  const early = await Promise.race([first.catch(() => "failed" as const), late]);
+  clearTimeout(timer);
+  if (typeof early !== "string") return early;
+  if (outer?.aborted) return first;  // whoever asked has given up: their own error
+  try {
+    return await Promise.any([first, ask(1)]);
+  } catch (e) {
+    throw e instanceof AggregateError ? e.errors[e.errors.length - 1] : e;
+  }
 }
 
 /** The longest a screen waits for the engine before it says so (a request that was never answered

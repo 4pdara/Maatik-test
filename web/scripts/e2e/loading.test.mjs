@@ -2,7 +2,8 @@
 // and a click showed nothing until the engine answered). Against the mock engine on MOCK, slowed
 // down, and the site on BASE, at 1440 and 390:
 //   - the home page asks for the manuscripts once, and for no manuscript's pages;
-//   - a click shows the loading screen at once, then the screen itself.
+//   - a click shows the loading screen at once, then the screen itself;
+//   - a request that the engine never answers is asked a second time.
 //   node scripts/e2e/loading.test.mjs [folder for screenshots]
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
@@ -69,6 +70,17 @@ async function run(width, height, label) {
   const asksOf = async () => (await (await fetch(`${MOCK}/mock/asked`)).json()).filter((p) => p.endsWith("/pages/3/writer-guess?ask=true")).length;
   check(await asksOf() === 0, `${label}: opening a page does not make a new guess of its writer`);
   check(at("/pages/4/image") > at("/pages/3/image"), `${label}: the next page's scan was brought ahead`);
+  if (width > 1000) {
+    // A request the engine never answers is asked again, by the browser's calls and by a screen.
+    const timed = (path) => page.evaluate(async (p) => { const t = performance.now(); const r = await fetch(p); await r.text(); return [r.status, performance.now() - t]; }, path);
+    const stuck = async (what, end, path) => {
+      await fetch(`${MOCK}/mock/stuck${end}`);
+      const [code, ms] = await timed(path);
+      check(code === 200 && ms > 4500 && ms < 9000, `${label}: ${what} that was never answered came after ${Math.round(ms)} ms`);
+    };
+    await stuck("a page's text", "/pages/2", "/api/engine/v1/manuscripts/demo/pages/2");
+    await stuck("a screen", "/demo/pages", "/m/demo");
+  }
   await click("back to the list", page.locator('nav a[href="/"]:visible').first(), "טוען את כתבי היד", page.locator("#mslist"), "loading-home");
 
   check(errors.length === 0, `${label}: no script errors ${errors.join(" | ")}`);

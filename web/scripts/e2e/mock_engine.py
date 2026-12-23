@@ -141,7 +141,7 @@ def image():
             d.rectangle([x - w, y0 + min(25, (y1 - y0) // 4), x, max(y0 + min(25, (y1 - y0) // 4), y1 - min(10, (y1 - y0) // 4))], fill=(70, 55, 40)); x -= w + 22
     b = io.BytesIO(); im.save(b, "JPEG"); return b.getvalue()
 IMG = image()
-SLOW, ASKED = [0.0], []
+SLOW, ASKED, STUCK = [0.0], [], []
 class H(BaseHTTPRequestHandler):
     def send(self, code, body, ctype="application/json"):
         if not isinstance(body, bytes): body = json.dumps(body, ensure_ascii=False).encode()
@@ -156,7 +156,10 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/mock/slow/"):
             SLOW[0] = float(p.rsplit("/", 1)[1]); ASKED.clear(); return self.send(200, {})
         if p == "/mock/asked": return self.send(200, ASKED)
+        # /mock/stuck/<end of a path>: the next request for it is never answered (as seen live, 22.12.2026).
+        if p.startswith("/mock/stuck/"): STUCK.append(p[len("/mock/stuck"):]); return self.send(200, {})
         ASKED.append(self.path)
+        if STUCK and p.endswith(STUCK[0]): STUCK.clear(); sleep(40); return
         if SLOW[0] and re.match(r"^/v1/(manuscripts(/demo(/pages)?)?|stats)$", p): sleep(SLOW[0])
         if p == "/v1/users": return self.send(200, [usr.public(u) for u in USERS.values()])
         m = re.match(r"^/v1/users/([a-z0-9._-]+)$", p)
