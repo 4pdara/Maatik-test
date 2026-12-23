@@ -68,6 +68,11 @@ def main() -> None:
                          "suggested_found": 0, "suggested_not_found": 0, "suggested_on_approved": 0,
                          "lines": len(lines), "approved_lines": sum(1 for l in lines.values() if l.get("status") == "approved"),
                          "ai_fixes": 0, "ai_fixes_found": 0, "doubt_file": bool(dd),
+                         "doubt_file_lines": len((dd or {}).get("lines") or {}),
+                         "doubt_file_marked_words": sum(1 for v in ((dd or {}).get("lines") or {}).values() for m in v.get("marks") or [] if (m or {}).get("level")),
+                         "doubt_file_lines_still_same": sum(1 for lid, v in ((dd or {}).get("lines") or {}).items()
+                                                            if lid in lines and lines[lid].get("engine_text", "") == v.get("engine_text")),
+                         "doubt_file_at": str((dd or {}).get("at") or (dd or {}).get("created_at") or "")[:16],
                          "engine_marked_words": sum(1 for ms in (pg.get("doubt") or {}).values() for m in ms if (m or {}).get("level")),
                          "engine_marked_on_pending_lines": sum(1 for lid, ms in (pg.get("doubt") or {}).items()
                                                                if lines[lid].get("status") != "approved" for m in ms if (m or {}).get("level"))}
