@@ -21,6 +21,7 @@ const GATE: Record<string, string> = {
   engine_sure: "המנוע בטוח במילה",
   engine_score: "המנוע מוצא שהתיקון לא מתאים לתמונה",
   ambiguous: "המילה מופיעה בשורה יותר מפעם אחת",
+  abbreviation: "סימן ראשי תיבות שונה ממה שבשאר כתב היד",
 };
 /** Comes ticked: a clear one (only a space or quote marks moved) that no gate held, or a doubt
  *  of the image-fit check (the owner's pick, 20.12.2026). Never on an approved line. */

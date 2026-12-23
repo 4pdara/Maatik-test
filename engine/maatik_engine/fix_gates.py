@@ -36,7 +36,9 @@ _LETTER_VALUE = {c: v for c, v in zip("אבגדהוזחטיכלמנסעפצקר�
                                      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400])}
 _LETTER_VALUE.update({"ך": 20, "ם": 40, "ן": 50, "ף": 80, "ץ": 90})
 _QUOTE = re.compile("[\"'״׳]")
-PRETICKED = {"engine_score"}
+# 23.12.2026, the owner ("וגם את הבדיקות"): the number and the duplicate-word gates too: on
+# ליקוטי הלכות 17-21 (v1) their doubts were 5 right fixes and none that broke a word.
+PRETICKED = {"engine_score", "number", "ambiguous"}
 
 
 def _dist(a: str, b: str) -> int:

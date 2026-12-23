@@ -159,8 +159,10 @@ def view(slug: str, set_key: str, compare_root: Path, silver_root: Path) -> dict
         raw = None
         found = [p for r, p in chosen if r == set_key]
         order = [p for p in PROOFREADERS if p in found] + sorted(p for p in found if p not in PROOFREADERS)
+        run_dirs = {}
         for pname in order:
             d = chosen.get((set_key, pname))
+            run_dirs[pname] = d
             report = _load(d / "report.json", {})
             res = report["readings"][set_key]["proofreaders"][pname]
             runs[pname] = {"run": d.name, "model": _model_label(report, pname), "after": res.get("after"),
@@ -190,6 +192,23 @@ def view(slug: str, set_key: str, compare_root: Path, silver_root: Path) -> dict
     for p, r in runs.items():
         if r.get("with_preticked") is None and any(f.get("preticked") for fs in doubts_by.get(p, {}).values() for f in fs):
             r["with_preticked"] = _with_preticked(lines, fixes_by[p], doubts_by[p])
+    # what is still wrong after each run, word by word, and why (residual.py; 23.12.2026)
+    if set_key != "silver":
+        from . import residual
+
+        hyp = {l["line_id"]: l["engine"] for l in lines}
+        ref = {l["line_id"]: l["approved"] for l in lines}
+        for p in runs:
+            if p.endswith("_blind"):
+                continue
+            d = run_dirs.get(p)
+            marks = _load(d / f"engine-doubt-{set_key}.json") if d else None
+            per, summary = residual.classify(
+                hyp, ref, [f for fs in fixes_by[p].values() for f in fs],
+                [f for fs in doubts_by.get(p, {}).values() for f in fs], marks)
+            runs[p]["residual"] = {**summary, "engine_marks": marks is not None}
+            for l in lines:
+                l["ai"][p]["residual"] = per.get(l["line_id"], [])
     if raw is None and lines:
         raw = score([(l["engine"], l["approved"]) for l in lines])
     return {"slug": slug, "set": set_key, "label": SETS[set_key], "raw": raw, "runs": runs,

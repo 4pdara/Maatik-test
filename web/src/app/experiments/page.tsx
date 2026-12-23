@@ -19,11 +19,16 @@ interface Run {
   run: string; model: string | null; after: Score | null; verdicts: Counts | null; usd: number | null; answered_lines: number | null;
   label?: string | null; doubts?: Record<string, Counts> | null; without_gates?: { after: Score; verdicts: Counts } | null;
   with_preticked?: { after: Score; verdicts: Counts } | null;
+  /** What is still wrong after the run, by class and kind (engine/maatik_engine/residual.py). */
+  residual?: { wrong_words: number; word_accuracy_pct: number | null; classes: Record<string, number>;
+    blocked_by_gate: Record<string, number>; by_kind: Record<string, Record<string, number>>; engine_marks: boolean } | null;
 }
+/** One span of a line still wrong after a run: what it reads, what was approved, why it is left. */
+interface Wrong { got: string; want: string; words: number; class: string; kind: string; gate: string | null }
 interface Doubt extends Fix { gate: string; preticked?: boolean }
 interface Line {
   page: number; line_id: string; order: number; box: [number, number, number, number]; page_size: [number, number];
-  approved: string; engine: string; ai: Record<string, { text: string; fixes: Fix[]; doubts?: Doubt[] }>;
+  approved: string; engine: string; ai: Record<string, { text: string; fixes: Fix[]; doubts?: Doubt[]; residual?: Wrong[] }>;
 }
 interface View {
   slug?: string; name?: string | null; set?: string; label?: string; slugs: string[]; sets: Record<string, string>;
@@ -32,7 +37,23 @@ interface View {
 
 const SET_ORDER = ["base", "general", "calib", "silver"] as const;
 const SET_SHORT: Record<string, string> = { base: "מודל הבסיס", general: "Maatik (הכללי)", calib: "מכויל לכתב היד", silver: "עמודי הכסף" };
-const SHOWS = { all: "כל השורות", fixed: "שורות עם תיקון", harmful: "תיקון שקלקל", differ: "לא זהה לאישור" } as const;
+const SHOWS = { all: "כל השורות", fixed: "שורות עם תיקון", harmful: "תיקון שקלקל", differ: "לא זהה לאישור", hidden: "טעות שאף אחד לא סימן" } as const;
+/** Why a word is still wrong after the run (residual.py), in the order the editor meets them. */
+const CLASS: Record<string, { label: string; cls: string }> = {
+  hidden: { label: "מוסתרת: אף אחד לא סימן", cls: "chip xp-bad" },
+  engine_marked: { label: "המנוע מסמן אותה", cls: "chip chip-test" },
+  ai_changed: { label: "תיקון AI שנכנס ושגוי (מודגש בעורך)", cls: "chip" },
+  flagged: { label: "ספק, וההצעה שלו לא נכונה", cls: "chip chip-test" },
+  preticked: { label: "ספק מסומן מראש שקלקל", cls: "chip chip-test" },
+  blocked: { label: "תיקון נכון שנעצר כספק", cls: "chip chip-ok" },
+};
+const CLASS_ORDER = ["hidden", "engine_marked", "ai_changed", "flagged", "preticked", "blocked"];
+const KIND: Record<string, string> = {
+  word_boundary: "גבול מילים", abbreviation_mark: "גרש או גרשיים", boundary_and_mark: "רווח וגרשיים", final_letter: "אות סופית",
+  one_letter_swap: "אות שהתחלפה", one_letter_missing_or_extra: "אות חסרה או מיותרת", several_letters: "כמה אותיות",
+  several_words: "כמה מילים", word_missing: "מילה חסרה", word_extra: "מילה מיותרת",
+};
+const kindName = (k: string) => (k.endsWith("+boundary") ? `${KIND[k.replace("+boundary", "")] ?? k} ורווח` : KIND[k] ?? k);
 type Show = keyof typeof SHOWS;
 /** Why a correction was held as a doubt and not taken (engine/maatik_engine/fix_gates.py). */
 const GATE: Record<string, string> = {
@@ -44,6 +65,7 @@ const GATE: Record<string, string> = {
   engine_sure: "המנוע בטוח במילה",
   engine_score: "המנוע מוצא שהתיקון לא מתאים לתמונה",
   ambiguous: "המילה מופיעה בשורה יותר מפעם אחת",
+  abbreviation: "סימן ראשי תיבות שונה ממה שבשאר כתב היד",
 };
 const VERDICT: Record<Verdict, { label: string; cls: string }> = {
   right: { label: "נכון", cls: "chip chip-ok" },
@@ -114,6 +136,7 @@ export default async function Experiments({ searchParams }: { searchParams: Prom
     if (show === "fixed") return fixes.length > 0;
     if (show === "harmful") return fixes.some((f) => f.verdict === "harmful");
     if (show === "differ") return ais.some((p) => !same(l.ai[p]?.text ?? l.engine, l.approved));
+    if (show === "hidden") return ais.some((p) => (l.ai[p]?.residual ?? []).some((w) => w.class === "hidden"));
     return true;
   };
   const lines = all.filter(keep);
@@ -192,6 +215,41 @@ export default async function Experiments({ searchParams }: { searchParams: Prom
               </div>
             )}
 
+            {ais.some((p) => runs[p].residual) && (
+              <section className="grid gap-3" aria-labelledby="left-h">
+                <h2 id="left-h" className="m-0 text-[19px] font-medium">מה נשאר שגוי אחרי כל הרצה</h2>
+                <p className="m-0 text-[15px] text-muted">
+                  כל מילה שעדיין שונה מהאישור, בטקסט שמתקבל באתר כברירת מחדל (ההצעות נלקחות והספקות המסומנים מראש), גרש וגרשיים כסימן אחד.
+                  &quot;מוסתרת&quot; היא מה שמגיע ללקוח אם העורך לא מוצא אותה בעצמו.
+                </p>
+                {ais.filter((p) => runs[p].residual).map((p) => {
+                  const r = runs[p].residual!;
+                  const kinds = Object.entries(r.by_kind);
+                  return (
+                    <div key={p} className="grid gap-2 border border-line bg-surface p-4 phone:p-3">
+                      <b className="font-medium">{aiName(p, runs[p])}: <span className="num">{r.wrong_words}</span> מילים שגויות ({r.word_accuracy_pct ?? "—"}% נכונות)</b>
+                      <p className="m-0 flex flex-wrap gap-2">
+                        {CLASS_ORDER.filter((c) => r.classes[c]).map((c) => (
+                          <span key={c} className={CLASS[c].cls}>{CLASS[c].label}: <span className="num">{r.classes[c]}</span></span>
+                        ))}
+                      </p>
+                      {!r.engine_marks && <p className="m-0 text-[14px] text-muted">סימוני הספק של המנוע עצמו עוד לא נמדדו להרצה הזאת, אז חלק מה&quot;מוסתרות&quot; אולי מסומנות בעורך.</p>}
+                      <div className="overflow-x-auto">
+                        <table className="rv-table num w-full min-w-[560px] border-collapse text-[15px]">
+                          <thead><tr><th>סוג הטעות</th>{CLASS_ORDER.map((c) => <th key={c}>{CLASS[c].label.split(":")[0].split(",")[0]}</th>)}</tr></thead>
+                          <tbody>
+                            {kinds.map(([k, by]) => (
+                              <tr key={k}><td>{kindName(k)}</td>{CLASS_ORDER.map((c) => <td key={c}>{by[c] ?? ""}</td>)}</tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+
             <div className="grid gap-2">
               <nav className="flex flex-wrap gap-2" aria-label="אילו שורות">
                 {(Object.keys(SHOWS) as Show[]).map((k) => (
@@ -259,6 +317,19 @@ export default async function Experiments({ searchParams }: { searchParams: Prom
                                     </span>
                                     <span>{GATE[f.gate] ?? f.gate}</span>
                                     <span className={VERDICT[f.verdict]?.cls ?? "chip"}>אילו נלקח: {VERDICT[f.verdict]?.label ?? f.verdict}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            {(a.residual?.length ?? 0) > 0 && (
+                              <ul className="m-0 grid list-none gap-1 p-0" aria-label="מה עוד שגוי בשורה">
+                                {a.residual!.map((w, i) => (
+                                  <li key={i} className="flex flex-wrap items-baseline gap-x-2 text-[15px]">
+                                    <span className={CLASS[w.class]?.cls ?? "chip"}>{CLASS[w.class]?.label ?? w.class}</span>
+                                    <span className="font-text" dir="rtl">
+                                      <span className="xp-from">{w.got || "(חסר)"}</span>{" ← "}<span className="xp-to">{w.want || "(מיותר)"}</span>
+                                    </span>
+                                    <span className="text-muted">{kindName(w.kind)}{w.gate ? ` · ${GATE[w.gate] ?? w.gate}` : ""}</span>
                                   </li>
                                 ))}
                               </ul>
