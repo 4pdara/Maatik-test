@@ -24,6 +24,7 @@ import modal
 
 from maatik_engine import BASE_MODELS, DEFAULT_MODEL
 from maatik_engine.test_environment import check_deploy_environment
+from maatik_engine.page_index import PageIndex
 
 # Maatik-test: refuse to deploy or run anywhere but the separate Modal environment.
 check_deploy_environment()
@@ -137,6 +138,7 @@ volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 MAX_IMAGE_BYTES = 40 * 1024 * 1024
+PROGRESS_SECONDS = 20.0  # at most this long on pages not summed up yet, in one visit to the home page
 
 
 def _page_dir(slug: str) -> Path:
@@ -3396,12 +3398,25 @@ def api():
         volume.commit()
         return {"slug": slug, "name": name}
 
+    # The pages' summaries for the lists, ready to read (maatik_engine/page_index.py).
+    page_index = PageIndex(DATA / "cache" / "page-index.json")
+
+    def save_page_index(slugs: set[str] | None = None) -> None:
+        if page_index.save(slugs):
+            volume.commit()
+
     @web.get("/v1/manuscripts")
-    def list_manuscripts():
+    def list_manuscripts(progress: bool = False):
+        """Every manuscript. With `progress`, also what its card on the home page shows
+        ("progress": first page, lines, approved, …), so the home page asks once. Right after a
+        change of the rules many pages are summed up again: it stops after PROGRESS_SECONDS with
+        "progress": null for the rest, and goes on from there the next time."""
         from maatik_engine import shared
+        from maatik_engine.page_index import progress as card
 
         fresh()
         root = DATA / "manuscripts"
+        deadline = time.monotonic() + PROGRESS_SECONDS
         out = []
         for d in sorted(root.iterdir()) if root.exists() else []:
             if d.is_dir() and SLUG_RE.match(d.name):
@@ -3409,11 +3424,17 @@ def api():
                 # What a new reading uses when the manuscript has no calibrated model of its own:
                 # "script-<type>:vN", "general:vN", or "base:<model>" (see recognize, model "active").
                 reads_with = shared.fallback(SHARED, m, Path("/nonexistent"), f"base:{DEFAULT_MODEL}")[1]
-                out.append({"slug": d.name, "name": m.get("name"), "active_model": m.get("active_model"),
-                            "reads_with": reads_with,
-                            "script_type": m.get("script_type"), "training_permission": m.get("training_permission", "none"),
-                            "pages": len(list((d / "pages").glob("[0-9][0-9][0-9][0-9].jpg"))),
-                            "numbering": len(m.get("renumbered", []))})
+                row = {"slug": d.name, "name": m.get("name"), "active_model": m.get("active_model"),
+                       "reads_with": reads_with,
+                       "script_type": m.get("script_type"), "training_permission": m.get("training_permission", "none"),
+                       "pages": len(list((d / "pages").glob("[0-9][0-9][0-9][0-9].jpg"))),
+                       "numbering": len(m.get("renumbered", []))}
+                if progress:
+                    pages = page_index.pages(d.name, d / "pages", deadline)
+                    row["progress"] = card(pages) if pages is not None else None
+                out.append(row)
+        if progress:
+            save_page_index({r["slug"] for r in out})
         return out
 
     @web.delete("/v1/manuscripts/{slug}/pages/{page}")
@@ -3576,26 +3597,14 @@ def api():
 
     @web.get("/v1/manuscripts/{slug}/pages")
     def list_pages(slug: str):
-        from maatik_engine.pagejson import poor_lines
-        from maatik_engine.placement import page_report
-
         check(slug, 1)
         fresh()
         m = _read_json(_ms_dir(slug) / "manuscript.json", {})
         labels = m.get("page_labels", {})
         test = set((m.get("split") or {}).get("test", []))
-        out = []
-        for img in sorted(_page_dir(slug).glob("[0-9][0-9][0-9][0-9].jpg")):
-            pg = _read_json(img.with_suffix(".json"))
-            lines = pg["lines"] if pg else []
-            n = int(img.stem)
-            out.append({"page": n, "label": labels.get(str(n)), "test": n in test,
-                        "poor_lines": poor_lines(pg) if pg else False,
-                        "recognized": pg is not None, "lines": len(lines),
-                        "approved": sum(l["status"] == "approved" for l in lines),
-                        # Lines whose text looks like another line's; "off": the split slipped.
-                        "placement": page_report(pg) if pg else None,
-                        "revision": pg["revision"] if pg else None})
+        out = [{"page": n, "label": labels.get(str(n)), "test": n in test, **p}
+               for n, p in page_index.pages(slug, _page_dir(slug)).items()]
+        save_page_index()
         return out
 
     @web.get("/v1/manuscripts/{slug}/pages/{page}")

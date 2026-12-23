@@ -100,6 +100,23 @@ def test_read_routes(client):
     assert client.get("/v1/manuscripts/BAD/pages/1").status_code in (400, 404, 422)
 
 
+def test_home_page_asks_once(client):
+    """?progress=true gives what the page lists say, also after a save and a deleted page."""
+    slug = _seed(client)
+    url = "/v1/manuscripts?progress=true"
+    assert "progress" not in client.get("/v1/manuscripts").json()[0]
+    assert client.get(url).json()[0]["progress"] == {"first": 1, "lines": 3, "approved": 1, "recognized": 1, "off_pages": []}
+    pg = client.get(f"/v1/manuscripts/{slug}/pages/1").json()
+    for l in pg["lines"]:
+        l["status"] = "approved"
+    assert client.put(f"/v1/manuscripts/{slug}/pages/1", json=pg, headers={"x-maatik-user": "owner"}).status_code == 200
+    assert client.get(url).json()[0]["progress"]["approved"] == 3
+    row = client.get(f"/v1/manuscripts/{slug}/pages").json()[0]
+    assert (row["page"], row["approved"], row["revision"], row["test"], row["label"]) == (1, 3, 2, False, None)
+    assert client.delete(f"/v1/manuscripts/{slug}/pages/1", headers={"x-maatik-user": "owner"}).status_code == 200
+    assert client.get(url).json()[0]["progress"]["first"] is None
+
+
 def test_save_page_and_conflict(client):
     slug = _seed(client)
     page = client.get(f"/v1/manuscripts/{slug}/pages/1").json()
