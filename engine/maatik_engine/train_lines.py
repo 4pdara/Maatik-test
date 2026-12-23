@@ -12,9 +12,10 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .page_index import PageIndex
+from .page_index import CHUNK, READERS, PageIndex
 from .pagejson import training_page
 
 
@@ -51,6 +52,7 @@ class TrainLines:
         few more; without a deadline the number is exact."""
         known = self._load()
         total = 0
+        todo: list[tuple[int, list | None, int]] = []
         for n, s in self.pages.pages(slug, pages_dir).items():
             if n in skip or not s["approved_text"]:
                 continue
@@ -59,14 +61,21 @@ class TrainLines:
             e = known.get(key)
             if sig and e and e[:2] == sig:
                 total += e[2]
-            elif deadline is not None and time.monotonic() > deadline:
-                total += s["approved_text"]
             else:
-                lines = len(training_page(json.loads((pages_dir / f"{n:04d}.json").read_bytes()))["lines"])
-                total += lines
-                if sig:  # not one saved this moment: it could be saved again within the same second
-                    known[key] = [*sig, lines]
-                    self.changed = True
+                todo.append((n, sig, s["approved_text"]))
+        if todo:
+            with ThreadPoolExecutor(READERS) as pool:
+                for i in range(0, len(todo), CHUNK):
+                    if deadline is not None and time.monotonic() > deadline:
+                        return total + sum(about for *_, about in todo[i:])
+                    part = todo[i:i + CHUNK]
+                    texts = pool.map(lambda t: (pages_dir / f"{t[0]:04d}.json").read_bytes(), part)
+                    for (n, sig, _), text in zip(part, texts):
+                        lines = len(training_page(json.loads(text))["lines"])
+                        total += lines
+                        if sig:  # not one saved this moment: it could be saved again within the same second
+                            known[f"{slug}/{n:04d}"] = [*sig, lines]
+                            self.changed = True
         return total
 
     def save(self) -> bool:
