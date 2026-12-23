@@ -33,9 +33,10 @@ function loadPicture(src: string, done: (i: HTMLImageElement) => void): () => vo
   return () => { alive = false; if (timer) clearTimeout(timer); };
 }
 
-/** How long the page is on the screen before the whole scan is brought too: someone leafing through
- *  the pages does not load megabytes for each. */
-const WHOLE_AFTER_MS = 2500;
+/** How long the page is on the screen before the whole scan is brought too: only enough that someone
+ *  leafing through the pages does not load megabytes for each. Proofreading is done on the whole
+ *  scan (the owner, 22.12.2026), so it always comes, also when the phone saves data. */
+const WHOLE_AFTER_MS = 700;
 
 /** The scan, for showing and for cutting lines out of it: first `light`, a copy about a sixth of the
  *  size (22.12.2026: on a phone the lines' pictures waited for the whole scan), then the scan
@@ -48,8 +49,6 @@ export function useScan(whole: string, light: string | null, size: { width: numb
     if (light) {
       stops.push(loadPicture(light, (el) => {
         setGot({ el, src: light, of: whole, whole: false });
-        const saving = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
-        if (saving) return;
         const t = setTimeout(bringWhole, WHOLE_AFTER_MS);
         stops.push(() => clearTimeout(t));
       }));

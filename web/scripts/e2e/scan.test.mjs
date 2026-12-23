@@ -26,6 +26,8 @@ async function run(width, height, label) {
   let free = () => {}, gate = Promise.resolve();
   const hold = () => { gate = new Promise((ok) => { free = ok; }); };
   const whole = [];
+  // A phone that saves data: the whole scan must come all the same, it is what one proofreads from.
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true }, configurable: true }));
   await page.route(/\/pages\/\d+\/image/, async (route) => {
     const u = route.request().url();
     if (!u.includes("size=read")) { whole.push(u); await gate; }
