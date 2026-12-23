@@ -30,7 +30,8 @@
 /* The computer's editor (the toolbox width, useToolbox): shown or hidden by CSS from the first
    paint, so the phone's controls do not flash before the script knows the screen (15.12.2026). */
 .wide-only { display: none; }
-@media (min-width: 1280px) and (pointer: fine) {
+/* Every screen without the phone's bars (the "nobars" screens above): the computer's layout (23.12.2026). */
+@media (min-width: 640px) and (pointer: fine), (min-width: 640px) and (pointer: none), (min-width: 640px) and (min-height: 501px) and (orientation: landscape), (min-width: 1101px) and (min-height: 501px) {
   .wide-only { display: contents; }
   .wide-hide { display: none !important; }
 }

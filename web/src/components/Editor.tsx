@@ -1762,36 +1762,6 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
               {realColumns && <span className="eyebrow">שני טורים: ימין לפני שמאל</span>}
               <span className="flex-1" />
               {/* On a phone both are in the row of tools below, one tap away. */}
-              {!wide && !bars && <>
-              <label className="inline-flex cursor-pointer items-center gap-2 text-[15px]" title="מה המודל קרא בעצמו, לפני ההגהה והתעתוק">
-                <input type="checkbox" className="h-[18px] w-[18px] accent-[var(--accent)]" checked={showModel} onChange={(e) => changeShowModel(e.target.checked)} />
-                מה המודל קרא <span className="num eyebrow">({modelDiffers})</span>
-              </label>
-              <MoreMenu title="כלי העמוד" items={[
-                { label: pendingDoubt > 0 ? `למילה המסופקת הבאה (${pendingDoubt} שורות)` : "למילה המסופקת הבאה", icon: <SkipBack {...ICON} />, onClick: nextDoubt, disabled: pendingDoubt === 0, hint: "Alt+3" },
-                { label: `אשר את כל העמוד (${pending.length} שורות)`, icon: <CheckCheck {...ICON} />, onClick: () => setConfirmPage(true), disabled: pending.length === 0 },
-                { label: "בחר שורות ואשר אותן יחד", icon: <ListChecks {...ICON} />, onClick: () => { startPicking([]); }, disabled: pending.length === 0 },
-                ...(sureIds.length ? [{ label: `בחר את השורות שהמודל בטוח בהן (${sureIds.length})`, icon: <ListChecks {...ICON} />,
-                  onClick: () => { startPicking(sureIds); }, hint: "בלי אף מילה מסופקת. נבחרות לעיון ולאישור יחד" }] : []),
-                ...(likelyIds.length ? [{ label: `בחר את השורות ש"כנראה נכונות" (${likelyIds.length})`, icon: <ListChecks {...ICON} />,
-                  onClick: () => { startPicking(likelyIds); }, hint: "שורות מהתעתוק שנמצאות בין שתי שורות ודאיות" }] : []),
-                "sep",
-                ...(signedIn ? [{ label: "בדיקת AI לעמוד: טבלת תיקונים", icon: <ScanSearch {...ICON} />, onClick: () => setReviewOpen(true),
-                  hint: "Claude בודק כל שורה מול הסריקה; תיקונים ברורים נכנסים, השאר הצעות לאישור" }] : []),
-                ...(signedIn ? [{ label: "שאל את העוזר על העמוד", icon: <Sparkles {...ICON} />, onClick: () => setAssistantOpen(true),
-                  hint: "Claude מסתכל על העמוד ועל קובץ התעתוק, מסביר מה הבעיה ומציע פעולות שמבצעים בלחיצה." }, "sep" as const] : []),
-                { label: "סדר את השורות", icon: <ListOrdered {...ICON} />, onClick: () => startOrder(active?.id ?? null), hint: "לוחצים על השורות לפי סדר הקריאה הנכון, מהשורה הנוכחית" },
-                ...(twoColumns || gutter !== null ? [{ label: "סדר לפי הטורים: ימין ואחריו שמאל", icon: <ListOrdered {...ICON} />, onClick: orderByColumns }] : []),
-                ...(across.length ? [{ label: `פצל את השורות שחוצות את הטורים (${across.length})`, icon: <Scissors {...ICON} />, onClick: splitAcrossGutter }] : []),
-                ...(manuscript.has_transcription ? [{ label: "שבץ מחדש את התעתוק", icon: <ListOrdered {...ICON} />, onClick: () => setRealignAsk(true) }] : []),
-                { label: "הדבק תעתוק לעמוד", icon: <ClipboardPaste {...ICON} />, onClick: () => setPasteOpen(true) },
-                { label: sidewaysBusy ? "קורא כתב לרוחב…" : "קרא כתב שכתוב לרוחב (בשוליים)", icon: <ScanLine {...ICON} />, onClick: readSidewaysNow, disabled: sidewaysBusy,
-                  hint: "כשהכתב בשוליים נכתב לאורך העמוד ונשאר ככתמים" },
-                "sep",
-                { label: page.layout_checked ? "✓ השורות בעמוד מזוהות נכון" : "סמן: השורות בעמוד מזוהות נכון", icon: <Check {...ICON} />,
-                  onClick: () => setLayoutChecked(!page.layout_checked), hint: "עמודים כאלה ילמדו את מודל זיהוי השורות" },
-              ]} />
-              </>}
             </div>}
             {facing && toolBanners}
             <div className={split ? "split-notes" : "contents"}>
@@ -1842,7 +1812,7 @@ export function Editor({ slug, pageNo, manuscript, pages: pagesAsSent, user }: {
                       editor={active && (
                         <>
                           <LineField {...fieldProps} size={22} legend={false} />
-                          <LineActions {...actionProps} dense slim={wide || bars} words={!(facing && wide)} />
+                          <LineActions {...actionProps} dense slim words={!(facing && wide)} />
                         </>
                       )} />
           </section>

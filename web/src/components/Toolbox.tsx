@@ -62,12 +62,16 @@ export function ToolStrip({ ai, main, more }: { ai: Tool[]; main: Tool[][]; more
   );
 }
 
-/** The toolbox is shown from this width up (a computer); below it the editor keeps its menus. */
+/** The screens with the phone's bars (see useBars); every other screen is a computer. */
+const BARS = "(max-width: 639px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1100px)";
+/** A computer: the toolbox and the computer's layout, on every screen that is not a phone (the
+ *  owner, 23.12.2026: a window narrower than 1280, as the Windows app's on a scaled screen, got an
+ *  in-between layout with the old page tools; it is gone). */
 export function useToolbox(): boolean {
   const [wide, setWide] = useState(false);
   useEffect(() => {
-    const q = matchMedia("(min-width: 1280px) and (pointer: fine)");
-    const set = () => setWide(q.matches);
+    const q = matchMedia(BARS);
+    const set = () => setWide(!q.matches);
     set();
     q.addEventListener("change", set);
     return () => q.removeEventListener("change", set);
@@ -100,7 +104,7 @@ export function ToolBelt({ ai, groups, more, low = false }: { ai: Tool[]; groups
 export function useBars(): boolean {
   const [on, setOn] = useState(false);
   useEffect(() => {
-    const q = matchMedia("(max-width: 639px), (pointer: coarse) and (max-height: 500px), (pointer: coarse) and (orientation: portrait) and (max-width: 1100px)");
+    const q = matchMedia(BARS);
     const set = () => setOn(q.matches);
     set();
     q.addEventListener("change", set);
